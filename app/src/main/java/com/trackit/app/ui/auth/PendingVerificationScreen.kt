@@ -65,7 +65,6 @@ private object TrackColor {
 
     // Per-paket accent
     val Expense  = Color(0xFF2563EB)  // Electric Sapphire Blue
-    val Wedding  = Color(0xFFC24D6E)  // Rose
     val Full     = Color(0xFFD97706)  // Gold
 }
 
@@ -92,20 +91,17 @@ private class TagCardShape(private val cut: Dp) : Shape {
  * ---------------------------------------------------------------- */
 private fun accentFor(id: String) = when (id) {
     AccessLevel.EXPENSE -> TrackColor.Expense
-    AccessLevel.WEDDING -> TrackColor.Wedding
     else                -> TrackColor.Full
 }
 
 private fun iconFor(id: String) = when (id) {
     AccessLevel.EXPENSE -> Icons.Default.AccountBalanceWallet
-    AccessLevel.WEDDING -> Icons.Default.Favorite
     else                -> Icons.Default.Star
 }
 
 private fun levelFor(id: String) = when (id) {
     AccessLevel.EXPENSE -> 1
-    AccessLevel.WEDDING -> 2
-    else                -> 3
+    else                -> 2
 }
 
 /* ---------------------------------------------------------------- *
@@ -407,7 +403,6 @@ private fun SegmentedSelector(
                         Text(
                             text = when (pkg.id) {
                                 AccessLevel.EXPENSE -> "Expense"
-                                AccessLevel.WEDDING -> "Wedding"
                                 else                -> "Full"
                             },
                             fontFamily = PlusJakartaSans,

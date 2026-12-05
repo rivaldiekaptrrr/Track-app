@@ -29,25 +29,12 @@ sealed class Screen(val route: String) {
         }
     }
 
-    // Wedding Planner Screens
-    data object WeddingDashboard : Screen("wedding_dashboard")
-    data object WeddingTasks : Screen("wedding_tasks")
-    data object WeddingDocuments : Screen("wedding_documents")
-    data object WeddingBudget : Screen("wedding_budget")
-    data object WeddingGuests : Screen("wedding_guests")
-    data object WeddingVendors : Screen("wedding_vendors")
-    data object WeddingSeserahan : Screen("wedding_seserahan")
-    data object WeddingCommittee : Screen("wedding_committee")
-    data object WeddingRundown : Screen("wedding_rundown")
-    data object WeddingSettings : Screen("wedding_settings")
-
     // Search Transactions Screen
     data object SearchTransactions : Screen("search_transactions")
 
     // RBAC Screens
     data object AdminDashboard : Screen("admin_dashboard")
     data object PendingVerification : Screen("pending_verification")
-    data object ModuleSelection : Screen("module_selection")
 }
 
 

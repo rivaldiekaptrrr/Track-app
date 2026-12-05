@@ -105,9 +105,7 @@ fun TrackItBottomNavBar(
                     allProfiles.forEach { profile ->
                         val isActive = profile.id == activeProfile?.id
                         val isAllowed = when (accessLevel) {
-                            AccessLevel.BOTH, AccessLevel.ADMIN -> true
-                            AccessLevel.EXPENSE -> profile.mode == "EXPENSE"
-                            AccessLevel.WEDDING -> profile.mode == "WEDDING"
+                            AccessLevel.EXPENSE, AccessLevel.BOTH, AccessLevel.ADMIN -> true
                             else -> false
                         }
 
@@ -168,7 +166,7 @@ fun TrackItBottomNavBar(
                                     )
                                 } else if (!isAllowed) {
                                     Text(
-                                        "Terkunci (Paket ${if (profile.mode == "EXPENSE") "Expense" else "Wedding"})",
+                                        "Terkunci (Butuh Akses)",
                                         color = MaterialTheme.colorScheme.error,
                                         style = MaterialTheme.typography.labelSmall
                                     )

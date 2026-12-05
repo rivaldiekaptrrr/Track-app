@@ -11,7 +11,6 @@ data class ProfileEntity(
     val iconName: String = "person",
     val colorHex: String = "#1565C0",
     val createdAt: Long = System.currentTimeMillis(),
-    val mode: String = "EXPENSE", // "EXPENSE" or "WEDDING"
-    val weddingProfileId: String? = null // FK to wedding_profiles.id
+    val mode: String = "EXPENSE"
 )
 

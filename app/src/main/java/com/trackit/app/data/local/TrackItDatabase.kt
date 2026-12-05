@@ -9,32 +9,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.trackit.app.data.local.dao.BudgetSettingDao
 import com.trackit.app.data.local.dao.CategoryDao
 import com.trackit.app.data.local.dao.TransactionDao
-import com.trackit.app.data.local.dao.WeddingDocumentDao
-import com.trackit.app.data.local.dao.WeddingExpenseDao
-import com.trackit.app.data.local.dao.WeddingGuestDao
-import com.trackit.app.data.local.dao.WeddingPaymentTermDao
-import com.trackit.app.data.local.dao.WeddingProfileDao
-import com.trackit.app.data.local.dao.WeddingTaskDao
-import com.trackit.app.data.local.dao.WeddingVendorDao
-import com.trackit.app.data.local.dao.WeddingSeserahanDao
-import com.trackit.app.data.local.dao.WeddingCommitteeDao
 import com.trackit.app.data.local.entity.BudgetSettingEntity
 import com.trackit.app.data.local.entity.CategoryEntity
 import com.trackit.app.data.local.entity.TransactionEntity
-import com.trackit.app.data.local.entity.WeddingDocumentEntity
-import com.trackit.app.data.local.entity.WeddingExpenseEntity
-import com.trackit.app.data.local.entity.WeddingGuestEntity
-import com.trackit.app.data.local.entity.WeddingPaymentTermEntity
-import com.trackit.app.data.local.entity.WeddingProfileEntity
-import com.trackit.app.data.local.entity.WeddingTaskEntity
-import com.trackit.app.data.local.entity.WeddingVendorEntity
-import com.trackit.app.data.local.entity.WeddingSeserahanEntity
-import com.trackit.app.data.local.entity.WeddingCommitteeEntity
-import com.trackit.app.data.local.entity.WeddingEventEntity
-import com.trackit.app.data.local.entity.WeddingRundownItemEntity
 import com.trackit.app.data.local.dao.NfcLocationDao
-import com.trackit.app.data.local.dao.WeddingEventDao
-import com.trackit.app.data.local.dao.WeddingRundownItemDao
 import com.trackit.app.data.local.entity.NfcLocationEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,20 +25,9 @@ import kotlinx.coroutines.launch
         BudgetSettingEntity::class,
         com.trackit.app.data.local.entity.ProfileEntity::class,
         com.trackit.app.data.local.entity.CategoryBudgetEntity::class,
-        WeddingProfileEntity::class,
-        WeddingTaskEntity::class,
-        WeddingDocumentEntity::class,
-        WeddingExpenseEntity::class,
-        WeddingPaymentTermEntity::class,
-        WeddingGuestEntity::class,
-        WeddingVendorEntity::class,
-        WeddingSeserahanEntity::class,
-        WeddingCommitteeEntity::class,
-        WeddingEventEntity::class,
-        WeddingRundownItemEntity::class,
         NfcLocationEntity::class
     ],
-    version = 16,
+    version = 17,
     exportSchema = false
 )
 abstract class TrackItDatabase : RoomDatabase() {
@@ -70,17 +37,6 @@ abstract class TrackItDatabase : RoomDatabase() {
     abstract fun budgetSettingDao(): BudgetSettingDao
     abstract fun profileDao(): com.trackit.app.data.local.dao.ProfileDao
     abstract fun categoryBudgetDao(): com.trackit.app.data.local.dao.CategoryBudgetDao
-    abstract fun weddingProfileDao(): WeddingProfileDao
-    abstract fun weddingTaskDao(): WeddingTaskDao
-    abstract fun weddingDocumentDao(): WeddingDocumentDao
-    abstract fun weddingExpenseDao(): WeddingExpenseDao
-    abstract fun weddingPaymentTermDao(): WeddingPaymentTermDao
-    abstract fun weddingGuestDao(): WeddingGuestDao
-    abstract fun weddingVendorDao(): WeddingVendorDao
-    abstract fun weddingSeserahanDao(): WeddingSeserahanDao
-    abstract fun weddingCommitteeDao(): WeddingCommitteeDao
-    abstract fun weddingEventDao(): WeddingEventDao
-    abstract fun weddingRundownItemDao(): WeddingRundownItemDao
     abstract fun nfcLocationDao(): NfcLocationDao
 
     companion object {
@@ -476,6 +432,39 @@ abstract class TrackItDatabase : RoomDatabase() {
                         PRIMARY KEY(`locationId`)
                     )
                 """.trimIndent())
+            }
+        }
+
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `wedding_rundown_items`")
+                db.execSQL("DROP TABLE IF EXISTS `wedding_events`")
+                db.execSQL("DROP TABLE IF EXISTS `wedding_committee`")
+                db.execSQL("DROP TABLE IF EXISTS `wedding_seserahan`")
+                db.execSQL("DROP TABLE IF EXISTS `wedding_vendors`")
+                db.execSQL("DROP TABLE IF EXISTS `wedding_guests`")
+                db.execSQL("DROP TABLE IF EXISTS `wedding_payment_terms`")
+                db.execSQL("DROP TABLE IF EXISTS `wedding_expenses`")
+                db.execSQL("DROP TABLE IF EXISTS `wedding_documents`")
+                db.execSQL("DROP TABLE IF EXISTS `wedding_tasks`")
+                db.execSQL("DROP TABLE IF EXISTS `wedding_profiles`")
+
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `profiles_new` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `iconName` TEXT NOT NULL,
+                        `colorHex` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `mode` TEXT NOT NULL
+                    )
+                """)
+                db.execSQL("""
+                    INSERT INTO `profiles_new` (`id`, `name`, `iconName`, `colorHex`, `createdAt`, `mode`)
+                    SELECT `id`, `name`, `iconName`, `colorHex`, `createdAt`, `mode` FROM `profiles` WHERE `mode` != 'WEDDING'
+                """)
+                db.execSQL("DROP TABLE `profiles`")
+                db.execSQL("ALTER TABLE `profiles_new` RENAME TO `profiles`")
             }
         }
 

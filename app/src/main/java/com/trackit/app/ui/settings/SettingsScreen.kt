@@ -43,7 +43,6 @@ fun SettingsScreen(
     onNavigateToCustomKeywords: () -> Unit,
     onNavigateToCategoryBudget: () -> Unit,
     onNavigateToLogin: () -> Unit = {},
-    onNavigateToModuleSelection: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -165,16 +164,14 @@ fun SettingsScreen(
                                     AccessLevel.ADMIN -> MaterialTheme.colorScheme.tertiaryContainer
                                     AccessLevel.BOTH -> MaterialTheme.colorScheme.primaryContainer
                                     AccessLevel.EXPENSE -> MaterialTheme.colorScheme.secondaryContainer
-                                    AccessLevel.WEDDING -> MaterialTheme.colorScheme.errorContainer
                                     else -> MaterialTheme.colorScheme.surfaceVariant
                                 }
                             ) {
                                 Text(
                                     text = when (uiState.accessLevel) {
                                         AccessLevel.ADMIN -> "Super Admin 👑"
-                                        AccessLevel.BOTH -> "Lisensi: BOTH (Expense + Wedding) ⭐"
+                                        AccessLevel.BOTH -> "Lisensi: FULL ACCESS ⭐"
                                         AccessLevel.EXPENSE -> "Lisensi: EXPENSE"
-                                        AccessLevel.WEDDING -> "Lisensi: WEDDING"
                                         else -> "Belum Terverifikasi"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
@@ -183,25 +180,11 @@ fun SettingsScreen(
                                         AccessLevel.ADMIN -> MaterialTheme.colorScheme.onTertiaryContainer
                                         AccessLevel.BOTH -> MaterialTheme.colorScheme.onPrimaryContainer
                                         AccessLevel.EXPENSE -> MaterialTheme.colorScheme.onSecondaryContainer
-                                        AccessLevel.WEDDING -> MaterialTheme.colorScheme.onErrorContainer
                                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
-                        }
-                    }
-
-                    if (uiState.accessLevel == AccessLevel.BOTH) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        FilledTonalButton(
-                            onClick = onNavigateToModuleSelection,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Default.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Beralih Modul (Pilih Aplikasi)")
                         }
                     }
 
@@ -719,7 +702,7 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                "Smart Expense Tracker & Wedding Planner 2-in-1",
+                                "Smart Voice Expense Tracker",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

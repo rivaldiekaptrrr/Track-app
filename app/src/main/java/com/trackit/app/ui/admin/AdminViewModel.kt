@@ -16,7 +16,6 @@ enum class AdminFilter(val label: String, val levelKey: String?) {
     ALL("Semua", null),
     PENDING("⏳ Menunggu", AccessLevel.NONE),
     EXPENSE("💰 Expense", AccessLevel.EXPENSE),
-    WEDDING("💍 Wedding", AccessLevel.WEDDING),
     BOTH("⭐ Full Access", AccessLevel.BOTH),
     ADMIN("👑 Admin", AccessLevel.ADMIN)
 }

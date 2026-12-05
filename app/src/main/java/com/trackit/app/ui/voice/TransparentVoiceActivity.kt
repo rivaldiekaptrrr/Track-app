@@ -165,15 +165,7 @@ class TransparentVoiceActivity : ComponentActivity() {
                 return@launch
             }
 
-            val activeId = preferencesManager.activeProfileId.first()
-            val activeProfile = profileRepository.getProfileById(activeId)
-            if (activeProfile?.mode == "WEDDING") {
-                val allProfiles = profileRepository.getAllProfiles().first()
-                val fallbackProfile = allProfiles.find { it.mode == "EXPENSE" } ?: allProfiles.firstOrNull()
-                profileId = fallbackProfile?.id ?: 1L
-            } else {
-                profileId = activeId
-            }
+            profileId = preferencesManager.activeProfileId.first()
             
             // Langsung jalankan pop up voice recognizer
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {

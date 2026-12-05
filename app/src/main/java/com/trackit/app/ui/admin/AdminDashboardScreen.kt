@@ -195,7 +195,7 @@ fun AdminDashboardScreen(
                             label = "Akses Aktif",
                             count = activeCount,
                             color = Color(0xFF2E7D32),
-                            isSelected = uiState.selectedFilter == AdminFilter.BOTH || uiState.selectedFilter == AdminFilter.EXPENSE || uiState.selectedFilter == AdminFilter.WEDDING,
+                            isSelected = uiState.selectedFilter == AdminFilter.BOTH || uiState.selectedFilter == AdminFilter.EXPENSE,
                             onClick = { viewModel.setFilter(AdminFilter.BOTH) },
                             modifier = Modifier.weight(1f)
                         )
@@ -214,7 +214,6 @@ fun AdminDashboardScreen(
                                 AdminFilter.ALL -> allUsers.size
                                 AdminFilter.PENDING -> pendingCount
                                 AdminFilter.EXPENSE -> allUsers.count { it.accessLevel == AccessLevel.EXPENSE }
-                                AdminFilter.WEDDING -> allUsers.count { it.accessLevel == AccessLevel.WEDDING }
                                 AdminFilter.BOTH -> allUsers.count { it.accessLevel == AccessLevel.BOTH }
                                 AdminFilter.ADMIN -> allUsers.count { it.accessLevel == AccessLevel.ADMIN }
                             }
@@ -382,8 +381,7 @@ private fun CleanUserAccessCard(
     val accessOptions = listOf(
         AccessLevel.NONE to ("🔒 Kunci (Pending NONE)"),
         AccessLevel.EXPENSE to ("💰 Khusus Expense"),
-        AccessLevel.WEDDING to ("💍 Khusus Wedding"),
-        AccessLevel.BOTH to ("⭐ Full Access (Keduanya)")
+        AccessLevel.BOTH to ("⭐ Full Access")
     )
 
     var expandedDropdown by remember { mutableStateOf(false) }
@@ -409,7 +407,6 @@ private fun CleanUserAccessCard(
                     AccessLevel.ADMIN -> listOf(Color(0xFF311B92), Color(0xFF512DA8))
                     AccessLevel.NONE -> listOf(Color(0xFFE65100), Color(0xFFFFA000))
                     AccessLevel.EXPENSE -> listOf(Color(0xFF0D47A1), Color(0xFF1976D2))
-                    AccessLevel.WEDDING -> listOf(Color(0xFF4A148C), Color(0xFF7B1FA2))
                     AccessLevel.BOTH -> listOf(Color(0xFF1B5E20), Color(0xFF388E3C))
                     else -> listOf(Color.Gray, Color.DarkGray)
                 }
@@ -585,7 +582,6 @@ private fun AccessBadge(accessLevel: String) {
     val (color, label) = when (accessLevel) {
         AccessLevel.NONE -> Color(0xFFE65100) to "⏳ PENDING"
         AccessLevel.EXPENSE -> Color(0xFF1565C0) to "💰 EXPENSE"
-        AccessLevel.WEDDING -> Color(0xFF6A1B9A) to "💍 WEDDING"
         AccessLevel.BOTH -> Color(0xFF2E7D32) to "⭐ FULL ACCESS"
         AccessLevel.ADMIN -> Color(0xFF311B92) to "👑 ADMIN"
         else -> Color.Gray to accessLevel

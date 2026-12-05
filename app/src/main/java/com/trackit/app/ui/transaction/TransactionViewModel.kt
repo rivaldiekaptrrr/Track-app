@@ -222,7 +222,10 @@ class TransactionViewModel @Inject constructor(
     }
 
     fun updateType(type: String) {
-        _formState.update { it.copy(type = type, selectedCategoryId = null) }
+        _formState.update { state ->
+            if (state.type == type) state
+            else state.copy(type = type, selectedCategoryId = null)
+        }
     }
 
     fun updateDate(dateMillis: Long) {

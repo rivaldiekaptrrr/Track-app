@@ -41,19 +41,14 @@ fun WelcomeScreen(
     val pages = remember {
         listOf(
             OnboardingPage(
-                title = "2-in-1 Tracker & Wedding Planner",
-                description = "Satu aplikasi, dua kebutuhan penting. Kelola finansial pribadi harian Anda sekaligus persiapkan anggaran & agenda pernikahan impian bersama pasangan secara terintegrasi.",
+                title = "Catat Keuangan Lebih Cepat",
+                description = "Kelola pemasukan, pengeluaran harian, dan cek saldo e-Money NFC dalam satu aplikasi yang praktis dan aman.",
                 imageRes = R.drawable.ic_onboarding_2in1
             ),
             OnboardingPage(
                 title = "Atur Keuangan Jadi Lebih Mudah",
                 description = "Catat setiap pemasukan & pengeluaran secara cepat. Pantau sisa budget bulanan dan evaluasi kategori belanja agar impian menabung Anda berjalan maksimal.",
                 imageRes = R.drawable.ic_onboarding_finance
-            ),
-            OnboardingPage(
-                title = "Capai Rencana Wedding Impian",
-                description = "Persiapkan detail hari bahagia bersama pasangan. Kelola anggaran vendor pernikahan, atur tugas / checklist, hitung pembayaran DP & pelunasan secara praktis.",
-                imageRes = R.drawable.ic_onboarding_wedding
             )
         )
     }

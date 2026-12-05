@@ -39,12 +39,9 @@ import com.trackit.app.util.CurrencyUtils
 import com.trackit.app.util.DateUtils
 import com.trackit.app.util.PdfExporter
 import com.trackit.app.util.CsvExporter
-import com.trackit.app.util.WeddingPdfExporter
-import com.trackit.app.util.WeddingCsvExporter
 import com.trackit.app.worker.BudgetCheckWorker
 import com.trackit.app.worker.RecurringTransactionWorker
 import com.trackit.app.data.repository.ProfileRepository
-import com.trackit.app.data.repository.WeddingExpenseRepository
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -68,7 +65,6 @@ class MainActivity : FragmentActivity() {
     @Inject lateinit var profileRepository: ProfileRepository
     @Inject lateinit var preferencesManager: com.trackit.app.data.local.PreferencesManager
     @Inject lateinit var syncManager: com.trackit.app.util.SyncManager
-    @Inject lateinit var weddingExpenseRepository: WeddingExpenseRepository
     @Inject lateinit var authRepository: AuthRepository
     @Inject lateinit var nfcReaderManager: com.trackit.app.nfc.manager.NfcReaderManager
 
@@ -76,17 +72,6 @@ class MainActivity : FragmentActivity() {
     private var isBiometricAvailable by mutableStateOf(false)
     private var isGoingToSystemSettings = false
     private var isSafeToAutoBackup = false
-
-    private var pendingExportProfileId: String? = null
-    private var pendingExportProfileName: String? = null
-
-    private val createWeddingPdfLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
-        uri?.let { handleWeddingExportUri(it, isPdf = true) }
-    }
-
-    private val createWeddingCsvLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        uri?.let { handleWeddingExportUri(it, isPdf = false) }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
@@ -157,24 +142,6 @@ class MainActivity : FragmentActivity() {
         }
 
         lifecycleScope.launch {
-            val accessLevel = preferencesManager.accessLevel.first()
-            val activeProfileId = preferencesManager.activeProfileId.first()
-            val activeProfile = profileRepository.getProfileById(activeProfileId)
-            val allProfiles = profileRepository.getAllProfiles().first()
-
-            // Auto-correct active profile if it violates license
-            if (accessLevel == AccessLevel.WEDDING && activeProfile?.mode == "EXPENSE") {
-                val weddingProfile = allProfiles.firstOrNull { it.mode == "WEDDING" }
-                if (weddingProfile != null) {
-                    preferencesManager.setActiveProfileId(weddingProfile.id)
-                }
-            } else if (accessLevel == AccessLevel.EXPENSE && activeProfile?.mode == "WEDDING") {
-                val expenseProfile = allProfiles.firstOrNull { it.mode == "EXPENSE" }
-                if (expenseProfile != null) {
-                    preferencesManager.setActiveProfileId(expenseProfile.id)
-                }
-            }
-
             isSafeToAutoBackup = true
         }
 
@@ -287,9 +254,6 @@ class MainActivity : FragmentActivity() {
                             effectiveAccessLevel == AccessLevel.ADMIN -> Screen.AdminDashboard.route
                             effectiveAccessLevel == AccessLevel.NONE -> Screen.PendingVerification.route
                             startVoice && isExpenseAccess -> Screen.AddTransaction.createRoute(startVoice = true)
-                            effectiveAccessLevel == AccessLevel.EXPENSE -> Screen.Dashboard.route
-                            effectiveAccessLevel == AccessLevel.WEDDING -> Screen.Dashboard.route
-                            effectiveAccessLevel == AccessLevel.BOTH -> Screen.ModuleSelection.route
                             else -> Screen.Dashboard.route
                         }
 
@@ -305,12 +269,6 @@ class MainActivity : FragmentActivity() {
                             },
                             onExportCsv = { title, startDate, endDate, typeFilter ->
                                 exportCsv(title, startDate, endDate, typeFilter)
-                            },
-                            onExportWeddingPdf = { profileId, profileName ->
-                                exportWeddingPdf(profileId, profileName)
-                            },
-                            onExportWeddingCsv = { profileId, profileName ->
-                                exportWeddingCsv(profileId, profileName)
                             }
                         )
                     } else {
@@ -457,49 +415,6 @@ class MainActivity : FragmentActivity() {
                 typeFilter = typeFilter,
                 showIncomeColumn = !isExpenseOnly
             )
-        }
-    }
-
-    private fun exportWeddingPdf(weddingProfileId: String, profileName: String) {
-        pendingExportProfileId = weddingProfileId
-        pendingExportProfileName = profileName
-        val safeName = profileName.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
-        val fileName = "Wedding_${safeName}_${java.text.SimpleDateFormat("ddMMyyyy", java.util.Locale.US).format(java.util.Date())}.pdf"
-        createWeddingPdfLauncher.launch(fileName)
-    }
-
-    private fun exportWeddingCsv(weddingProfileId: String, profileName: String) {
-        pendingExportProfileId = weddingProfileId
-        pendingExportProfileName = profileName
-        val safeName = profileName.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
-        val fileName = "Wedding_${safeName}_${java.text.SimpleDateFormat("ddMMyyyy", java.util.Locale.US).format(java.util.Date())}.csv"
-        createWeddingCsvLauncher.launch(fileName)
-    }
-
-    private fun handleWeddingExportUri(uri: android.net.Uri, isPdf: Boolean) {
-        val profileId = pendingExportProfileId ?: return
-        val profileName = pendingExportProfileName ?: return
-        lifecycleScope.launch {
-            try {
-                val expenses = weddingExpenseRepository.getAllByProfile(profileId).first()
-                contentResolver.openOutputStream(uri)?.use { outputStream ->
-                    if (isPdf) {
-                        WeddingPdfExporter.writeToStream(expenses, profileName, outputStream)
-                    } else {
-                        WeddingCsvExporter.writeToStream(expenses, profileName, outputStream)
-                    }
-                }
-                android.widget.Toast.makeText(this@MainActivity, "Berhasil menyimpan laporan", android.widget.Toast.LENGTH_SHORT).show()
-                
-                // Optionally open the file
-                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, if (isPdf) "application/pdf" else "text/csv")
-                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                startActivity(android.content.Intent.createChooser(intent, "Buka Laporan"))
-            } catch (e: Exception) {
-                android.widget.Toast.makeText(this@MainActivity, "Gagal menyimpan: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
-            }
         }
     }
 

@@ -63,7 +63,6 @@ private val LightColorScheme = lightColorScheme(
 fun TrackItTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
-    isWeddingMode: Boolean = false,
     disableStatusBarModifier: Boolean = false,
     content: @Composable () -> Unit
 ) {
@@ -76,7 +75,7 @@ fun TrackItTheme(
         else -> LightColorScheme
     }
 
-    val typography = if (isWeddingMode) WeddingTypography else Typography
+    val typography = Typography
 
     val view = LocalView.current
     if (!view.isInEditMode && !disableStatusBarModifier) {

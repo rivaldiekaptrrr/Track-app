@@ -25,7 +25,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.trackit.app.util.CategoryIconMapper
 import com.trackit.app.util.CurrencyUtils
-import com.trackit.app.ui.wedding.common.DeleteConfirmDialog
+import com.trackit.app.ui.components.DeleteConfirmDialog
 import kotlin.math.min
 
 @OptIn(ExperimentalMaterial3Api::class)

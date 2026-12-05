@@ -280,8 +280,8 @@ fun AddEditTransactionScreen(
                         shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
                     ) { Text("Pemasukan") }
                 }
-            } else {
-                // Mode pengeluaran saja — tampilkan label info saja
+            } else if (!formState.isEditing) {
+                // Mode pengeluaran saja — pastikan transaksi baru bertipe EXPENSE
                 LaunchedEffect(Unit) { viewModel.updateType("EXPENSE") }
             }
 

@@ -68,35 +68,18 @@ class PaymentRepository @Inject constructor() {
             )
         ),
         PaymentPackage(
-            id = AccessLevel.WEDDING,
-            title = "Wedding Planner",
-            subtitle = "Perencanaan Pernikahan Lengkap",
-            price = 49000,
-            formattedPrice = "Rp 49.000",
-            originalPrice = 69000,
-            formattedOriginalPrice = "Rp 69.000",
-            discountBadge = "Promo Rilis",
-            features = listOf(
-                "Checklist Tugas & Timeline Acara",
-                "Anggaran Biaya & Catatan Pembayaran",
-                "Daftar Berkas Pernikahan",
-                "Manajemen Buku Tamu & Undangan",
-                "Daftar Panitia, Vendor & Seserahan"
-            )
-        ),
-        PaymentPackage(
             id = AccessLevel.BOTH,
             title = "Full Access (Paket Hemat)",
-            subtitle = "Akses Semua Modul Selamanya",
+            subtitle = "Akses Semua Fitur Selamanya",
             price = 69000,
             formattedPrice = "Rp 69.000",
             originalPrice = 98000,
             formattedOriginalPrice = "Rp 98.000",
             discountBadge = "Hemat 30%",
             features = listOf(
-                "2 Modul dalam 1 Aplikasi",
-                "Akses Fitur Expense Tracker",
-                "Akses Fitur Wedding Planner",
+                "Akses Fitur Expense Tracker Lengkap",
+                "Cek Saldo e-Money NFC",
+                "Sinkronisasi Cloud & Multi-Profil",
                 "Bebas Iklan & Biaya Bulanan",
             ),
             isRecommended = true,

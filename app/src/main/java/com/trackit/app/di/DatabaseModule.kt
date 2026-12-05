@@ -7,17 +7,6 @@ import com.trackit.app.data.local.dao.BudgetSettingDao
 import com.trackit.app.data.local.dao.CategoryDao
 import com.trackit.app.data.local.dao.NfcLocationDao
 import com.trackit.app.data.local.dao.TransactionDao
-import com.trackit.app.data.local.dao.WeddingDocumentDao
-import com.trackit.app.data.local.dao.WeddingExpenseDao
-import com.trackit.app.data.local.dao.WeddingGuestDao
-import com.trackit.app.data.local.dao.WeddingPaymentTermDao
-import com.trackit.app.data.local.dao.WeddingProfileDao
-import com.trackit.app.data.local.dao.WeddingTaskDao
-import com.trackit.app.data.local.dao.WeddingVendorDao
-import com.trackit.app.data.local.dao.WeddingSeserahanDao
-import com.trackit.app.data.local.dao.WeddingCommitteeDao
-import com.trackit.app.data.local.dao.WeddingEventDao
-import com.trackit.app.data.local.dao.WeddingRundownItemDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -52,7 +41,8 @@ object DatabaseModule {
             TrackItDatabase.MIGRATION_12_13,
             TrackItDatabase.MIGRATION_13_14,
             TrackItDatabase.MIGRATION_14_15,
-            TrackItDatabase.MIGRATION_15_16
+            TrackItDatabase.MIGRATION_15_16,
+            TrackItDatabase.MIGRATION_16_17
         )
         .build()
     }
@@ -76,50 +66,6 @@ object DatabaseModule {
     @Provides
     fun provideCategoryBudgetDao(database: TrackItDatabase): com.trackit.app.data.local.dao.CategoryBudgetDao =
         database.categoryBudgetDao()
-
-    @Provides
-    fun provideWeddingProfileDao(database: TrackItDatabase): WeddingProfileDao =
-        database.weddingProfileDao()
-
-    @Provides
-    fun provideWeddingTaskDao(database: TrackItDatabase): WeddingTaskDao =
-        database.weddingTaskDao()
-
-    @Provides
-    fun provideWeddingDocumentDao(database: TrackItDatabase): WeddingDocumentDao =
-        database.weddingDocumentDao()
-
-    @Provides
-    fun provideWeddingExpenseDao(database: TrackItDatabase): WeddingExpenseDao =
-        database.weddingExpenseDao()
-
-    @Provides
-    fun provideWeddingPaymentTermDao(database: TrackItDatabase): WeddingPaymentTermDao =
-        database.weddingPaymentTermDao()
-
-    @Provides
-    fun provideWeddingGuestDao(database: TrackItDatabase): WeddingGuestDao =
-        database.weddingGuestDao()
-
-    @Provides
-    fun provideWeddingVendorDao(database: TrackItDatabase): WeddingVendorDao =
-        database.weddingVendorDao()
-
-    @Provides
-    fun provideWeddingSeserahanDao(database: TrackItDatabase): WeddingSeserahanDao =
-        database.weddingSeserahanDao()
-
-    @Provides
-    fun provideWeddingCommitteeDao(database: TrackItDatabase): WeddingCommitteeDao =
-        database.weddingCommitteeDao()
-
-    @Provides
-    fun provideWeddingEventDao(database: TrackItDatabase): WeddingEventDao =
-        database.weddingEventDao()
-
-    @Provides
-    fun provideWeddingRundownItemDao(database: TrackItDatabase): WeddingRundownItemDao =
-        database.weddingRundownItemDao()
 
     @Provides
     fun provideNfcLocationDao(database: TrackItDatabase): NfcLocationDao =

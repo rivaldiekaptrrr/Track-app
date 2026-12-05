@@ -1,4 +1,4 @@
-package com.trackit.app.util
+﻿package com.trackit.app.util
 
 import android.content.Context
 import android.util.Log
@@ -7,33 +7,11 @@ import com.trackit.app.data.local.dao.CategoryBudgetDao
 import com.trackit.app.data.local.dao.CategoryDao
 import com.trackit.app.data.local.dao.ProfileDao
 import com.trackit.app.data.local.dao.TransactionDao
-import com.trackit.app.data.local.dao.WeddingCommitteeDao
-import com.trackit.app.data.local.dao.WeddingDocumentDao
-import com.trackit.app.data.local.dao.WeddingEventDao
-import com.trackit.app.data.local.dao.WeddingExpenseDao
-import com.trackit.app.data.local.dao.WeddingGuestDao
-import com.trackit.app.data.local.dao.WeddingPaymentTermDao
-import com.trackit.app.data.local.dao.WeddingProfileDao
-import com.trackit.app.data.local.dao.WeddingRundownItemDao
-import com.trackit.app.data.local.dao.WeddingSeserahanDao
-import com.trackit.app.data.local.dao.WeddingTaskDao
-import com.trackit.app.data.local.dao.WeddingVendorDao
 import com.trackit.app.data.local.entity.BudgetSettingEntity
 import com.trackit.app.data.local.entity.CategoryBudgetEntity
 import com.trackit.app.data.local.entity.CategoryEntity
 import com.trackit.app.data.local.entity.ProfileEntity
 import com.trackit.app.data.local.entity.TransactionEntity
-import com.trackit.app.data.local.entity.WeddingCommitteeEntity
-import com.trackit.app.data.local.entity.WeddingDocumentEntity
-import com.trackit.app.data.local.entity.WeddingEventEntity
-import com.trackit.app.data.local.entity.WeddingExpenseEntity
-import com.trackit.app.data.local.entity.WeddingGuestEntity
-import com.trackit.app.data.local.entity.WeddingPaymentTermEntity
-import com.trackit.app.data.local.entity.WeddingProfileEntity
-import com.trackit.app.data.local.entity.WeddingRundownItemEntity
-import com.trackit.app.data.local.entity.WeddingSeserahanEntity
-import com.trackit.app.data.local.entity.WeddingTaskEntity
-import com.trackit.app.data.local.entity.WeddingVendorEntity
 import com.trackit.app.data.repository.AccessLevel
 import com.trackit.app.data.repository.AuthRepository
 import com.trackit.app.util.FirestoreMapper.toCategoryBudgetEntity
@@ -42,17 +20,6 @@ import com.trackit.app.util.FirestoreMapper.toBudgetSettingEntity
 import com.trackit.app.util.FirestoreMapper.toFirestoreJson
 import com.trackit.app.util.FirestoreMapper.toProfileEntity
 import com.trackit.app.util.FirestoreMapper.toTransactionEntity
-import com.trackit.app.util.FirestoreMapper.toWeddingCommitteeEntity
-import com.trackit.app.util.FirestoreMapper.toWeddingDocumentEntity
-import com.trackit.app.util.FirestoreMapper.toWeddingEventEntity
-import com.trackit.app.util.FirestoreMapper.toWeddingExpenseEntity
-import com.trackit.app.util.FirestoreMapper.toWeddingGuestEntity
-import com.trackit.app.util.FirestoreMapper.toWeddingPaymentTermEntity
-import com.trackit.app.util.FirestoreMapper.toWeddingProfileEntity
-import com.trackit.app.util.FirestoreMapper.toWeddingRundownItemEntity
-import com.trackit.app.util.FirestoreMapper.toWeddingSeserahanEntity
-import com.trackit.app.util.FirestoreMapper.toWeddingTaskEntity
-import com.trackit.app.util.FirestoreMapper.toWeddingVendorEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,10 +44,6 @@ import kotlinx.coroutines.withContext
  * Manages synchronization between the local Room database and Firestore.
  * Uses FirestoreRestClient (HTTP/REST) instead of the gRPC-based Firebase SDK
  * to bypass network-level gRPC blocks.
- *
- * Domain note: WeddingExpense and Transaction are intentionally isolated.
- * Wedding Planner tracks project payables (tagihan), NOT cashflow (arus kas).
- * Users manage their personal cashflow separately in Expense Tracker mode.
  */
 @Singleton
 class SyncManager @Inject constructor(
@@ -89,17 +52,6 @@ class SyncManager @Inject constructor(
     private val preferencesManager: PreferencesManager,
     private val restClient: FirestoreRestClient,
     private val transactionDao: TransactionDao,
-    private val weddingProfileDao: WeddingProfileDao,
-    private val weddingExpenseDao: WeddingExpenseDao,
-    private val weddingTaskDao: WeddingTaskDao,
-    private val weddingVendorDao: WeddingVendorDao,
-    private val weddingGuestDao: WeddingGuestDao,
-    private val weddingCommitteeDao: WeddingCommitteeDao,
-    private val weddingPaymentTermDao: WeddingPaymentTermDao,
-    private val weddingSeserahanDao: WeddingSeserahanDao,
-    private val weddingDocumentDao: WeddingDocumentDao,
-    private val weddingEventDao: WeddingEventDao,
-    private val weddingRundownItemDao: WeddingRundownItemDao,
     private val categoryDao: CategoryDao,
     private val profileDao: ProfileDao,
     private val budgetSettingDao: BudgetSettingDao,
@@ -138,11 +90,11 @@ class SyncManager @Inject constructor(
     /**
      * Called when app starts or online mode is enabled.
      * Pulls ALL data from Firestore via REST and merges into local Room DB.
-     * Covers Transactions and all Wedding entities.
+     * Covers Transactions, Categories, Profiles, and Budget Settings.
      *
      * IMPORTANT: _isSyncing is set to true SYNCHRONOUSLY before the coroutine launches
      * so that any observer (e.g. the nav smart router) immediately sees isSyncing=true
-     * and waits — preventing premature "no profiles" redirects before Firestore data lands.
+     * and waits â€” preventing premature "no profiles" redirects before Firestore data lands.
      */
     fun startSync() {
         if (syncJob?.isActive == true) return
@@ -170,18 +122,16 @@ class SyncManager @Inject constructor(
                 val profilesRestored = coroutineScope {
                     val deferredProfiles = async { pullProfilesAndUpdateActive(userId) }
                     val deferredCategories = async { pullCategories(userId) }
-                    val deferredWeddingProfiles = async { pullWeddingProfiles(userId) }
 
                     val restored = deferredProfiles.await()
                     deferredCategories.await()
-                    deferredWeddingProfiles.await()
                     restored
                 }
 
                 // If Firestore had no profiles (never pushed), push local defaults now
                 // so the next login can restore them properly.
                 if (!profilesRestored) {
-                    Log.d(TAG, "No profiles in Firestore — pushing local defaults for backup.")
+                    Log.d(TAG, "No profiles in Firestore â€” pushing local defaults for backup.")
                     val localProfiles = profileDao.getAllProfilesSync()
                     for (profile in localProfiles) {
                         restClient.put("users/$userId/profiles/${profile.id}", profile.toFirestoreJson())
@@ -197,17 +147,7 @@ class SyncManager @Inject constructor(
                     awaitAll(
                         async { pullTransactions(userId) },
                         async { pullBudgetSettings(userId) },
-                        async { pullCategoryBudgets(userId) },
-                        async { pullWeddingExpenses(userId) },
-                        async { pullWeddingTasks(userId) },
-                        async { pullWeddingVendors(userId) },
-                        async { pullWeddingGuests(userId) },
-                        async { pullWeddingCommittee(userId) },
-                        async { pullWeddingPaymentTerms(userId) },
-                        async { pullWeddingSeserahan(userId) },
-                        async { pullWeddingDocuments(userId) },
-                        async { pullWeddingEvents(userId) },
-                        async { pullWeddingRundownItems(userId) }
+                        async { pullCategoryBudgets(userId) }
                     )
                 }
 
@@ -224,7 +164,7 @@ class SyncManager @Inject constructor(
         syncJob?.cancel()
     }
 
-    // ── Private pull helpers ────────────────────────────────────────────────────
+    // â”€â”€ Private pull helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     private suspend fun pullTransactions(userId: String) {
         val docs = restClient.listDocuments("users/$userId/transactions")
@@ -258,7 +198,7 @@ class SyncManager @Inject constructor(
                     transactionDao.insert(safeRemote)
                 }
             } catch (e: android.database.sqlite.SQLiteConstraintException) {
-                // FK violation still happened — insert without category as fallback
+                // FK violation still happened â€” insert without category as fallback
                 Log.e(TAG, "FK constraint for tx ${safeRemote.id.take(6)}, retrying with null categoryId. Error: ${e.message}")
                 try {
                     val fallback = safeRemote.copy(categoryId = null)
@@ -275,156 +215,6 @@ class SyncManager @Inject constructor(
         }
     }
 
-
-    private suspend fun pullWeddingProfiles(userId: String) {
-        val docs = restClient.listDocuments("users/$userId/wedding_profiles")
-        Log.d(TAG, "Fetched ${docs.size} wedding profiles from Firestore.")
-        for (doc in docs) {
-            val remote = doc.toWeddingProfileEntity() ?: continue
-            // SAFE MERGE: Preserve local profileId (FK to ProfileEntity).
-            // A plain INSERT REPLACE would CASCADE-delete all child entities
-            // (tasks, expenses, events, etc.) and reset profileId to 0,
-            // breaking the link between WeddingProfile and its parent Profile.
-            val existing = weddingProfileDao.getByIdSync(remote.id)
-            if (existing != null) {
-                // Update remote fields but keep the local-only profileId intact
-                weddingProfileDao.update(remote.copy(profileId = existing.profileId))
-            } else {
-                // New profile from remote — insert as-is (profileId = 0 until user links it)
-                weddingProfileDao.insert(remote)
-            }
-        }
-    }
-
-    private suspend fun pullWeddingExpenses(userId: String) {
-        val docs = restClient.listDocuments("users/$userId/wedding_expenses")
-        Log.d(TAG, "Fetched ${docs.size} wedding expenses from Firestore.")
-        for (doc in docs) {
-            val remote = doc.toWeddingExpenseEntity() ?: continue
-            try {
-                weddingExpenseDao.insert(remote)
-            } catch (e: android.database.sqlite.SQLiteConstraintException) {
-                Log.w(TAG, "Skipping wedding expense ${remote.expenseId}: parent profile not yet synced. ${e.message}")
-            }
-        }
-    }
-
-    private suspend fun pullWeddingTasks(userId: String) {
-        val docs = restClient.listDocuments("users/$userId/wedding_tasks")
-        Log.d(TAG, "Fetched ${docs.size} wedding tasks from Firestore.")
-        for (doc in docs) {
-            val remote = doc.toWeddingTaskEntity() ?: continue
-            try {
-                weddingTaskDao.insert(remote)
-            } catch (e: android.database.sqlite.SQLiteConstraintException) {
-                Log.w(TAG, "Skipping wedding task ${remote.taskId}: FK violation. ${e.message}")
-            }
-        }
-    }
-
-    private suspend fun pullWeddingVendors(userId: String) {
-        val docs = restClient.listDocuments("users/$userId/wedding_vendors")
-        Log.d(TAG, "Fetched ${docs.size} wedding vendors from Firestore.")
-        for (doc in docs) {
-            val remote = doc.toWeddingVendorEntity() ?: continue
-            try {
-                weddingVendorDao.insert(remote)
-            } catch (e: android.database.sqlite.SQLiteConstraintException) {
-                Log.w(TAG, "Skipping wedding vendor ${remote.vendorId}: FK violation. ${e.message}")
-            }
-        }
-    }
-
-    private suspend fun pullWeddingGuests(userId: String) {
-        val docs = restClient.listDocuments("users/$userId/wedding_guests")
-        Log.d(TAG, "Fetched ${docs.size} wedding guests from Firestore.")
-        for (doc in docs) {
-            val remote = doc.toWeddingGuestEntity() ?: continue
-            try {
-                weddingGuestDao.insert(remote)
-            } catch (e: android.database.sqlite.SQLiteConstraintException) {
-                Log.w(TAG, "Skipping wedding guest ${remote.guestId}: FK violation. ${e.message}")
-            }
-        }
-    }
-
-    private suspend fun pullWeddingCommittee(userId: String) {
-        val docs = restClient.listDocuments("users/$userId/wedding_committee")
-        Log.d(TAG, "Fetched ${docs.size} committee members from Firestore.")
-        for (doc in docs) {
-            val remote = doc.toWeddingCommitteeEntity() ?: continue
-            try {
-                weddingCommitteeDao.insert(remote)
-            } catch (e: android.database.sqlite.SQLiteConstraintException) {
-                Log.w(TAG, "Skipping committee member ${remote.memberId}: FK violation. ${e.message}")
-            }
-        }
-    }
-
-    private suspend fun pullWeddingPaymentTerms(userId: String) {
-        val docs = restClient.listDocuments("users/$userId/wedding_payment_terms")
-        Log.d(TAG, "Fetched ${docs.size} payment terms from Firestore.")
-        for (doc in docs) {
-            val remote = doc.toWeddingPaymentTermEntity() ?: continue
-            try {
-                weddingPaymentTermDao.insert(remote)
-            } catch (e: android.database.sqlite.SQLiteConstraintException) {
-                Log.w(TAG, "Skipping payment term ${remote.termId}: FK violation. ${e.message}")
-            }
-        }
-    }
-
-    private suspend fun pullWeddingSeserahan(userId: String) {
-        val docs = restClient.listDocuments("users/$userId/wedding_seserahan")
-        Log.d(TAG, "Fetched ${docs.size} seserahan items from Firestore.")
-        for (doc in docs) {
-            val remote = doc.toWeddingSeserahanEntity() ?: continue
-            try {
-                weddingSeserahanDao.insert(remote)
-            } catch (e: android.database.sqlite.SQLiteConstraintException) {
-                Log.w(TAG, "Skipping seserahan ${remote.itemId}: FK violation. ${e.message}")
-            }
-        }
-    }
-
-    private suspend fun pullWeddingDocuments(userId: String) {
-        val docs = restClient.listDocuments("users/$userId/wedding_documents")
-        Log.d(TAG, "Fetched ${docs.size} wedding documents from Firestore.")
-        for (doc in docs) {
-            val remote = doc.toWeddingDocumentEntity() ?: continue
-            try {
-                weddingDocumentDao.insert(remote)
-            } catch (e: android.database.sqlite.SQLiteConstraintException) {
-                Log.w(TAG, "Skipping wedding document ${remote.docId}: FK violation. ${e.message}")
-            }
-        }
-    }
-
-    private suspend fun pullWeddingEvents(userId: String) {
-        val docs = restClient.listDocuments("users/$userId/wedding_events")
-        Log.d(TAG, "Fetched ${docs.size} wedding events from Firestore.")
-        for (doc in docs) {
-            val remote = doc.toWeddingEventEntity() ?: continue
-            try {
-                weddingEventDao.insert(remote)
-            } catch (e: android.database.sqlite.SQLiteConstraintException) {
-                Log.w(TAG, "Skipping wedding event ${remote.eventId}: FK violation. ${e.message}")
-            }
-        }
-    }
-
-    private suspend fun pullWeddingRundownItems(userId: String) {
-        val docs = restClient.listDocuments("users/$userId/wedding_rundown_items")
-        Log.d(TAG, "Fetched ${docs.size} rundown items from Firestore.")
-        for (doc in docs) {
-            val remote = doc.toWeddingRundownItemEntity() ?: continue
-            try {
-                weddingRundownItemDao.insert(remote)
-            } catch (e: android.database.sqlite.SQLiteConstraintException) {
-                Log.w(TAG, "Skipping rundown item ${remote.itemId}: FK violation. ${e.message}")
-            }
-        }
-    }
 
     // ======================= PUSH: TRANSACTIONS =======================
 
@@ -461,247 +251,7 @@ class SyncManager @Inject constructor(
         }
     }
 
-    // ======================= PUSH: WEDDING PROFILE =======================
-
-    fun pushWeddingProfile(profile: WeddingProfileEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.put("users/$userId/wedding_profiles/${profile.id}", profile.toFirestoreJson())
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    fun deleteWeddingProfile(profile: WeddingProfileEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.delete("users/$userId/wedding_profiles/${profile.id}")
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    // ======================= PUSH: WEDDING EXPENSES =======================
-
-    fun pushWeddingExpense(expense: WeddingExpenseEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.put("users/$userId/wedding_expenses/${expense.expenseId}", expense.toFirestoreJson())
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    fun deleteWeddingExpense(expense: WeddingExpenseEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.delete("users/$userId/wedding_expenses/${expense.expenseId}")
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    // ======================= PUSH: WEDDING TASKS =======================
-
-    fun pushWeddingTask(task: WeddingTaskEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.put("users/$userId/wedding_tasks/${task.taskId}", task.toFirestoreJson())
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    fun deleteWeddingTask(task: WeddingTaskEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.delete("users/$userId/wedding_tasks/${task.taskId}")
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    // ======================= PUSH: WEDDING VENDORS =======================
-
-    fun pushWeddingVendor(vendor: WeddingVendorEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.put("users/$userId/wedding_vendors/${vendor.vendorId}", vendor.toFirestoreJson())
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    fun deleteWeddingVendor(vendor: WeddingVendorEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.delete("users/$userId/wedding_vendors/${vendor.vendorId}")
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    // ======================= PUSH: WEDDING GUESTS =======================
-
-    fun pushWeddingGuest(guest: WeddingGuestEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.put("users/$userId/wedding_guests/${guest.guestId}", guest.toFirestoreJson())
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    fun deleteWeddingGuest(guest: WeddingGuestEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.delete("users/$userId/wedding_guests/${guest.guestId}")
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    // ======================= PUSH: WEDDING COMMITTEE =======================
-
-    fun pushWeddingCommitteeMember(member: WeddingCommitteeEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.put("users/$userId/wedding_committee/${member.memberId}", member.toFirestoreJson())
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    fun deleteWeddingCommitteeMember(member: WeddingCommitteeEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.delete("users/$userId/wedding_committee/${member.memberId}")
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    // ======================= PUSH: WEDDING PAYMENT TERMS =======================
-
-    fun pushWeddingPaymentTerm(term: WeddingPaymentTermEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.put("users/$userId/wedding_payment_terms/${term.termId}", term.toFirestoreJson())
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    fun deleteWeddingPaymentTerm(term: WeddingPaymentTermEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.delete("users/$userId/wedding_payment_terms/${term.termId}")
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    // ======================= PUSH: WEDDING SESERAHAN =======================
-
-    fun pushWeddingSeserahan(item: WeddingSeserahanEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.put("users/$userId/wedding_seserahan/${item.itemId}", item.toFirestoreJson())
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    fun deleteWeddingSeserahan(item: WeddingSeserahanEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.delete("users/$userId/wedding_seserahan/${item.itemId}")
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    // ======================= PUSH: WEDDING DOCUMENTS =======================
-
-    fun pushWeddingDocument(doc: WeddingDocumentEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.put("users/$userId/wedding_documents/${doc.docId}", doc.toFirestoreJson())
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    fun deleteWeddingDocument(doc: WeddingDocumentEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.delete("users/$userId/wedding_documents/${doc.docId}")
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    // ======================= PUSH: WEDDING EVENTS & RUNDOWN =======================
-
-    fun pushWeddingEvent(event: WeddingEventEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.put("users/$userId/wedding_events/${event.eventId}", event.toFirestoreJson())
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    fun deleteWeddingEvent(event: WeddingEventEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.delete("users/$userId/wedding_events/${event.eventId}")
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    fun pushWeddingRundownItem(item: WeddingRundownItemEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.put("users/$userId/wedding_rundown_items/${item.itemId}", item.toFirestoreJson())
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    fun deleteWeddingRundownItem(item: WeddingRundownItemEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.delete("users/$userId/wedding_rundown_items/${item.itemId}")
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    // ======================= INITIAL SYNC (PUSH LOCAL → REMOTE) =======================
+    // ======================= INITIAL SYNC (PUSH LOCAL â†’ REMOTE) =======================
 
     /**
      * Called ONLY after a NEW REGISTRATION (not on subsequent logins).
@@ -747,7 +297,7 @@ class SyncManager @Inject constructor(
                 // This ensures next logout+login can restore them.
                 val remoteProfiles = restClient.listDocuments("users/$userId/profiles")
                 if (remoteProfiles.isEmpty()) {
-                    Log.d(TAG, "Existing account has no Firestore profiles — pushing local data as initial backup.")
+                    Log.d(TAG, "Existing account has no Firestore profiles â€” pushing local data as initial backup.")
                     val allProfiles = profileDao.getAllProfilesSync()
                     for (profile in allProfiles) {
                         val syncResult = restClient.put("users/$userId/profiles/${profile.id}", profile.toFirestoreJson())
@@ -762,7 +312,7 @@ class SyncManager @Inject constructor(
                     }
                     Log.d(TAG, "Initial backup of profiles & categories done.")
                 } else {
-                    Log.d(TAG, "performInitialSync skipped — profiles already in Firestore.")
+                    Log.d(TAG, "performInitialSync skipped â€” profiles already in Firestore.")
                 }
             }
         }

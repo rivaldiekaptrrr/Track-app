@@ -31,16 +31,10 @@ import com.trackit.app.data.local.PreferencesManager
 import com.trackit.app.data.local.entity.CategoryEntity
 import com.trackit.app.data.local.entity.ProfileEntity
 import com.trackit.app.data.local.entity.TransactionEntity
-import com.trackit.app.data.local.entity.WeddingProfileEntity
 import com.trackit.app.data.repository.AccessLevel
 import com.trackit.app.data.repository.CategoryRepository
 import com.trackit.app.data.repository.ProfileRepository
 import com.trackit.app.data.repository.TransactionRepository
-import com.trackit.app.data.repository.WeddingDocumentRepository
-import com.trackit.app.data.repository.WeddingProfileRepository
-import com.trackit.app.data.repository.WeddingTaskRepository
-import com.trackit.app.data.wedding.WeddingDocumentPresets
-import com.trackit.app.data.wedding.WeddingTaskPresets
 import com.trackit.app.util.CategoryIconMapper
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
@@ -48,7 +42,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-// ─── ViewModel ───────────────────────────────────────────────────────────────
+// â”€â”€â”€ ViewModel â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 data class ProfileManagementUiState(
     val profiles: List<ProfileEntity> = emptyList(),
@@ -62,10 +56,7 @@ class ProfileManagementViewModel @Inject constructor(
     private val profileRepository: ProfileRepository,
     private val categoryRepository: CategoryRepository,
     private val transactionRepository: TransactionRepository,
-    private val preferencesManager: PreferencesManager,
-    private val weddingProfileRepository: WeddingProfileRepository,
-    private val weddingDocumentRepository: WeddingDocumentRepository,
-    private val weddingTaskRepository: WeddingTaskRepository
+    private val preferencesManager: PreferencesManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ProfileManagementUiState())
@@ -90,43 +81,17 @@ class ProfileManagementViewModel @Inject constructor(
         }
     }
 
-    fun saveProfile(profile: ProfileEntity, weddingProfile: WeddingProfileEntity? = null, useDefaultTasksTemplate: Boolean = true) {
+    fun saveProfile(profile: ProfileEntity) {
         viewModelScope.launch {
             if (profile.id == 0L) {
-                if (profile.mode == "WEDDING" && weddingProfile != null) {
-                    // 1. Simpan profil utama terlebih dahulu untuk mendapatkan ID-nya
-                    val newProfileId = profileRepository.insert(profile.copy(weddingProfileId = weddingProfile.id))
-                    // 2. Simpan wedding profile dengan profileId yang sudah terikat
-                    weddingProfileRepository.insert(weddingProfile.copy(profileId = newProfileId))
-                    // 3. Auto-seed berkas legalitas sesuai agama
-                    val docs = WeddingDocumentPresets.getPreset(
-                        weddingProfileId = weddingProfile.id,
-                        religionType = weddingProfile.religionType,
-                        religionDetail = weddingProfile.religionDetail
-                    )
-                    weddingDocumentRepository.insertAll(docs)
-                    // 4. Auto-seed tugas timeline sesuai adat (jika dipilih user)
-                    if (useDefaultTasksTemplate) {
-                        val tasks = WeddingTaskPresets.getPreset(
-                            weddingProfileId = weddingProfile.id,
-                            culturalPresetGroom = weddingProfile.culturalPresetGroom,
-                            culturalPresetBride = weddingProfile.culturalPresetBride,
-                            weddingDate = weddingProfile.weddingDate
-                        )
-                        weddingTaskRepository.insertAll(tasks)
-                    }
-                    // 5. Jadikan profil wedding yang baru dibuat sebagai profil aktif
-                    preferencesManager.setActiveProfileId(newProfileId)
-                } else {
-                    val newId = profileRepository.insert(profile)
-                    // Seed default categories untuk expense profile
-                    val defaults = com.trackit.app.data.local.TrackItDatabase
-                        .getDefaultCategories()
-                        .map { it.copy(profileId = newId) }
-                    categoryRepository.insertAll(defaults)
-                    // Jadikan profil expense yang baru dibuat sebagai profil aktif
-                    preferencesManager.setActiveProfileId(newId)
-                }
+                val newId = profileRepository.insert(profile)
+                // Seed default categories untuk expense profile
+                val defaults = com.trackit.app.data.local.TrackItDatabase
+                    .getDefaultCategories()
+                    .map { it.copy(profileId = newId) }
+                categoryRepository.insertAll(defaults)
+                // Jadikan profil yang baru dibuat sebagai profil aktif
+                preferencesManager.setActiveProfileId(newId)
             } else {
                 profileRepository.update(profile)
             }
@@ -154,7 +119,7 @@ class ProfileManagementViewModel @Inject constructor(
     }
 }
 
-// ─── Profile Icon & Color Palette ────────────────────────────────────────────
+// â”€â”€â”€ Profile Icon & Color Palette â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 private val profileColors = listOf(
     "#1565C0", "#D32F2F", "#2E7D32", "#E65100",
@@ -168,7 +133,7 @@ private val profileIcons = listOf(
     "fitness_center", "spa", "pets", "star"
 )
 
-// ─── Screen ──────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Screen â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -193,27 +158,14 @@ fun ProfileManagementScreen(
         if (!uiState.isLoading && !autoOpenedDialog) {
             // Grace period: allow Firestore sync to land before deciding
             delay(1500L)
-            val hasAllowedProfile = when {
-                initialMode == "WEDDING" -> uiState.profiles.any { it.mode == "WEDDING" }
-                initialMode == "EXPENSE" -> uiState.profiles.any { it.mode != "WEDDING" }
-                uiState.accessLevel == AccessLevel.WEDDING -> uiState.profiles.any { it.mode == "WEDDING" }
-                uiState.accessLevel == AccessLevel.EXPENSE -> uiState.profiles.any { it.mode != "WEDDING" }
-                uiState.accessLevel == AccessLevel.BOTH -> uiState.profiles.isNotEmpty()
-                else -> true
-            }
+            val hasAllowedProfile = uiState.profiles.isNotEmpty()
             if (!hasAllowedProfile) {
                 autoOpenedDialog = true
-                val defaultMode = when {
-                    initialMode == "WEDDING" -> "WEDDING"
-                    initialMode == "EXPENSE" -> "EXPENSE"
-                    uiState.accessLevel == AccessLevel.WEDDING -> "WEDDING"
-                    else -> "EXPENSE"
-                }
                 selectedProfile = ProfileEntity(
                     name = "",
-                    iconName = if (defaultMode == "WEDDING") "favorite" else "person",
-                    colorHex = if (defaultMode == "WEDDING") "#C62828" else "#1565C0",
-                    mode = defaultMode
+                    iconName = "person",
+                    colorHex = "#1565C0",
+                    mode = "EXPENSE"
                 )
                 showDialog = true
             }
@@ -238,17 +190,11 @@ fun ProfileManagementScreen(
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = {
-                    val defaultMode = when {
-                        initialMode == "WEDDING" -> "WEDDING"
-                        initialMode == "EXPENSE" -> "EXPENSE"
-                        uiState.accessLevel == AccessLevel.WEDDING -> "WEDDING"
-                        else -> "EXPENSE"
-                    }
                     selectedProfile = ProfileEntity(
                         name = "",
-                        iconName = if (defaultMode == "WEDDING") "favorite" else "person",
-                        colorHex = if (defaultMode == "WEDDING") "#C62828" else "#1565C0",
-                        mode = defaultMode
+                        iconName = "person",
+                        colorHex = "#1565C0",
+                        mode = "EXPENSE"
                     )
                     showDialog = true
                 },
@@ -282,12 +228,7 @@ fun ProfileManagementScreen(
 
             items(uiState.profiles) { profile ->
                 val isActive = profile.id == uiState.activeProfileId
-                val isAllowed = when (uiState.accessLevel) {
-                    AccessLevel.BOTH, AccessLevel.ADMIN -> true
-                    AccessLevel.EXPENSE -> profile.mode == "EXPENSE"
-                    AccessLevel.WEDDING -> profile.mode == "WEDDING"
-                    else -> false
-                }
+                val isAllowed = uiState.accessLevel in listOf(AccessLevel.EXPENSE, AccessLevel.BOTH, AccessLevel.ADMIN)
 
                 val containerColor by animateColorAsState(
                     targetValue = if (isActive) MaterialTheme.colorScheme.primaryContainer
@@ -307,7 +248,7 @@ fun ProfileManagementScreen(
                             if (isAllowed) {
                                 viewModel.switchProfile(profile.id)
                             } else {
-                                lockedAlertMessage = "Profil ini berkategori ${if (profile.mode == "EXPENSE") "Pengelola Keuangan" else "Wedding Planner"}. Lisensi akun Anda saat ini (${uiState.accessLevel}) tidak mencakup modul ini. Silakan hubungi Admin untuk upgrade lisensi."
+                                lockedAlertMessage = "Lisensi akun Anda saat ini (${uiState.accessLevel}) belum memiliki akses penuh. Silakan hubungi Admin untuk aktivasi lisensi."
                             }
                         }
                 ) {
@@ -354,7 +295,7 @@ fun ProfileManagementScreen(
                                         color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f)
                                     ) {
                                         Text(
-                                            "Terkunci 🔒",
+                                            "Terkunci ðŸ”’",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.error,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -380,7 +321,7 @@ fun ProfileManagementScreen(
                             } else if (!isAllowed) {
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    "Perlu paket ${if (profile.mode == "EXPENSE") "Expense" else "Wedding"}",
+                                    "Butuh aktivasi akses",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -421,11 +362,10 @@ fun ProfileManagementScreen(
     if (showDialog && selectedProfile != null) {
         ProfileFormDialog(
             profile = selectedProfile!!,
-            accessLevel = uiState.accessLevel,
             onDismiss = { showDialog = false },
-            onSave = { updated, weddingProfile, useTasksTemplate ->
-                val shouldTriggerCreated = autoOpenedDialog || uiState.profiles.isEmpty() || uiState.profiles.none { it.mode == updated.mode }
-                viewModel.saveProfile(updated, weddingProfile, useTasksTemplate)
+            onSave = { updated ->
+                val shouldTriggerCreated = autoOpenedDialog || uiState.profiles.isEmpty()
+                viewModel.saveProfile(updated)
                 showDialog = false
                 if (shouldTriggerCreated) {
                     if (onProfileCreated != null) {
@@ -477,50 +417,19 @@ fun ProfileManagementScreen(
     }
 }
 
-// ─── Profile Form Dialog ──────────────────────────────────────────────────────
+// â”€â”€â”€ Profile Form Dialog â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileFormDialog(
     profile: ProfileEntity,
-    accessLevel: String = AccessLevel.BOTH,
     onDismiss: () -> Unit,
-    onSave: (ProfileEntity, WeddingProfileEntity?, Boolean) -> Unit
+    onSave: (ProfileEntity) -> Unit
 ) {
-    val defaultMode = if (profile.mode.isNotBlank()) {
-        profile.mode
-    } else if (accessLevel == AccessLevel.WEDDING) {
-        "WEDDING"
-    } else {
-        "EXPENSE"
-    }
-
     var name by remember { mutableStateOf(profile.name) }
     var selectedIcon by remember { mutableStateOf(profile.iconName) }
     var selectedColor by remember { mutableStateOf(profile.colorHex) }
-    var selectedMode by remember { mutableStateOf(defaultMode) } // "EXPENSE" or "WEDDING"
     var submitted by remember { mutableStateOf(false) }
-    var modeLockWarning by remember { mutableStateOf<String?>(null) }
-    var useTasksTemplate by remember { mutableStateOf(true) }
-    
-    // Wedding onboarding fields
-    var groomName by remember { mutableStateOf("") }
-    var brideName by remember { mutableStateOf("") }
-    var budgetCap by remember { mutableStateOf("") }
-    var religionType by remember { mutableStateOf("ISLAM") }
-    var culturalPresetGroom by remember { mutableStateOf("MODERN") }
-    var culturalPresetBride by remember { mutableStateOf("MODERN") }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var weddingDateMillis by remember { mutableStateOf(System.currentTimeMillis() + (365L * 24 * 60 * 60 * 1000)) }
-    var expandedReligion by remember { mutableStateOf(false) }
-    var expandedCultureGroom by remember { mutableStateOf(false) }
-    var expandedCultureBride by remember { mutableStateOf(false) }
-    
-    val religions = listOf("ISLAM", "KRISTEN", "KATOLIK", "HINDU", "BUDDHA", "KONGHUCU")
-    val cultures = listOf("MODERN", "JAWA", "SUNDA", "BATAK", "MINANG", "BUGIS", "BALI", "TIONGHOA")
-
-    val isExpenseAllowed = accessLevel in listOf(AccessLevel.EXPENSE, AccessLevel.BOTH, AccessLevel.ADMIN)
-    val isWeddingAllowed = accessLevel in listOf(AccessLevel.WEDDING, AccessLevel.BOTH, AccessLevel.ADMIN)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -531,105 +440,6 @@ fun ProfileFormDialog(
                 modifier = Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-
-                // === Mode Selector (only for new profile) ===
-                if (profile.id == 0L) {
-                    Text("Tipe Profil", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
-                            .padding(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val isExpense = selectedMode == "EXPENSE"
-                        val isWedding = selectedMode == "WEDDING"
-                        
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isExpense) MaterialTheme.colorScheme.primary else Color.Transparent)
-                                .clickable {
-                                    if (isExpenseAllowed) {
-                                        selectedMode = "EXPENSE"
-                                        if (selectedIcon == "favorite") {
-                                            selectedIcon = "person"
-                                            selectedColor = "#1565C0"
-                                        }
-                                    } else {
-                                        modeLockWarning = "Paket akun Anda saat ini ($accessLevel) tidak mencakup modul Pengelola Keuangan. Hubungi Admin untuk upgrade lisensi."
-                                    }
-                                }
-                                .padding(vertical = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(
-                                    imageVector = if (!isExpenseAllowed) Icons.Default.Lock else Icons.Default.AccountBalanceWallet,
-                                    contentDescription = null,
-                                    Modifier.size(18.dp),
-                                    tint = if (isExpense) MaterialTheme.colorScheme.onPrimary else if (!isExpenseAllowed) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    "Expense",
-                                    color = if (isExpense) MaterialTheme.colorScheme.onPrimary else if (!isExpenseAllowed) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                        
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isWedding) MaterialTheme.colorScheme.primary else Color.Transparent)
-                                .clickable {
-                                    if (isWeddingAllowed) {
-                                        selectedMode = "WEDDING"
-                                        selectedIcon = "favorite"
-                                        selectedColor = "#C62828"
-                                    } else {
-                                        modeLockWarning = "Paket akun Anda saat ini ($accessLevel) tidak mencakup modul Wedding Planner. Hubungi Admin untuk upgrade lisensi."
-                                    }
-                                }
-                                .padding(vertical = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(
-                                    imageVector = if (!isWeddingAllowed) Icons.Default.Lock else Icons.Default.Favorite,
-                                    contentDescription = null,
-                                    Modifier.size(18.dp),
-                                    tint = if (isWedding) MaterialTheme.colorScheme.onPrimary else if (!isWeddingAllowed) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    "Wedding",
-                                    color = if (isWedding) MaterialTheme.colorScheme.onPrimary else if (!isWeddingAllowed) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-
-                    modeLockWarning?.let { warning ->
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = warning,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(8.dp)
-                            )
-                        }
-                    }
-                }
-
                 // Preview
                 Box(
                     modifier = Modifier.fillMaxWidth(),
@@ -689,211 +499,30 @@ fun ProfileFormDialog(
                 }
 
                 // Icon Picker
-                if (selectedMode == "EXPENSE") {
-                    Text("Ikon Profil", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(profileIcons) { iconName ->
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (selectedIcon == iconName) MaterialTheme.colorScheme.primaryContainer
-                                        else MaterialTheme.colorScheme.surfaceVariant
-                                    )
-                                    .clickable { selectedIcon = iconName },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = CategoryIconMapper.getIcon(iconName),
-                                    contentDescription = null,
-                                    tint = if (selectedIcon == iconName) MaterialTheme.colorScheme.onPrimaryContainer
-                                           else MaterialTheme.colorScheme.onSurfaceVariant
+                Text("Ikon Profil", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(profileIcons) { iconName ->
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (selectedIcon == iconName) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceVariant
                                 )
-                            }
-                        }
-                    }
-                }
-
-                // === Wedding Detail Fields ===
-                if (selectedMode == "WEDDING") {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                        shape = RoundedCornerShape(16.dp),
-                        elevation = CardDefaults.cardElevation(0.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                                .clickable { selectedIcon = iconName },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Default.FavoriteBorder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Text("Detail Pengantin", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            }
-                            
-                            OutlinedTextField(
-                                value = groomName,
-                                onValueChange = { groomName = it },
-                                label = { Text("Nama Mempelai Pria (CPP)") },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp)
+                            Icon(
+                                imageVector = CategoryIconMapper.getIcon(iconName),
+                                contentDescription = null,
+                                tint = if (selectedIcon == iconName) MaterialTheme.colorScheme.onPrimaryContainer
+                                       else MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            OutlinedTextField(
-                                value = brideName,
-                                onValueChange = { brideName = it },
-                                label = { Text("Nama Mempelai Wanita (CPW)") },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp)
-                            )
-                            // Tanggal Pernikahan
-                            val dateFormatter = java.text.SimpleDateFormat("dd MMMM yyyy", java.util.Locale("id", "ID"))
-                            val dateString = dateFormatter.format(java.util.Date(weddingDateMillis))
-                            OutlinedTextField(
-                                value = dateString,
-                                onValueChange = {},
-                                label = { Text("Tanggal Pernikahan") },
-                                readOnly = true,
-                                enabled = false,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { showDatePicker = true },
-                                trailingIcon = { Icon(Icons.Default.DateRange, contentDescription = "Pilih Tanggal") },
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    disabledTextColor = MaterialTheme.colorScheme.onSurface,
-                                    disabledBorderColor = MaterialTheme.colorScheme.outline,
-                                    disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    disabledTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                shape = RoundedCornerShape(12.dp)
-                            )
-
-                            // Anggaran - format rupiah otomatis
-                            OutlinedTextField(
-                                value = budgetCap,
-                                onValueChange = { newValue ->
-                                    budgetCap = newValue.filter { it.isDigit() }
-                                },
-                                label = { Text("Anggaran Maksimal (Rp)") },
-                                placeholder = { Text("Contoh: 150.000.000") },
-                                prefix = { Text("Rp") },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                                shape = RoundedCornerShape(12.dp),
-                                visualTransformation = com.trackit.app.ui.transaction.ThousandSeparatorVisualTransformation()
-                            )
-
-                            // Dropdown Agama
-                            ExposedDropdownMenuBox(expanded = expandedReligion, onExpandedChange = { expandedReligion = it }) {
-                                OutlinedTextField(
-                                    value = religionType, onValueChange = {}, readOnly = true,
-                                    label = { Text("Agama") },
-                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedReligion) },
-                                    colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
-                                    modifier = Modifier.menuAnchor().fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                ExposedDropdownMenu(expanded = expandedReligion, onDismissRequest = { expandedReligion = false }) {
-                                    religions.forEach { rel ->
-                                        DropdownMenuItem(text = { Text(rel) }, onClick = { religionType = rel; expandedReligion = false })
-                                    }
-                                }
-                            }
-
-                            // Dropdown Adat Pria
-                            ExposedDropdownMenuBox(expanded = expandedCultureGroom, onExpandedChange = { expandedCultureGroom = it }) {
-                                OutlinedTextField(
-                                    value = culturalPresetGroom, onValueChange = {}, readOnly = true,
-                                    label = { Text("Adat Pria (CPP)") },
-                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedCultureGroom) },
-                                    colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
-                                    modifier = Modifier.menuAnchor().fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                ExposedDropdownMenu(expanded = expandedCultureGroom, onDismissRequest = { expandedCultureGroom = false }) {
-                                    cultures.forEach { cul ->
-                                        DropdownMenuItem(text = { Text(cul) }, onClick = { culturalPresetGroom = cul; expandedCultureGroom = false })
-                                    }
-                                }
-                            }
-
-                            // Dropdown Adat Wanita
-                            ExposedDropdownMenuBox(expanded = expandedCultureBride, onExpandedChange = { expandedCultureBride = it }) {
-                                OutlinedTextField(
-                                    value = culturalPresetBride, onValueChange = {}, readOnly = true,
-                                    label = { Text("Adat Wanita (CPW)") },
-                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedCultureBride) },
-                                    colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
-                                    modifier = Modifier.menuAnchor().fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                ExposedDropdownMenu(expanded = expandedCultureBride, onDismissRequest = { expandedCultureBride = false }) {
-                                    cultures.forEach { cul ->
-                                        DropdownMenuItem(text = { Text(cul) }, onClick = { culturalPresetBride = cul; expandedCultureBride = false })
-                                    }
-                                }
-                            }
-
-                            // Opsi Template Timeline Tugas (hanya saat buat profil baru)
-                            if (profile.id == 0L) {
-                                Text("Opsi Timeline Tugas", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
-                                        .padding(4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (useTasksTemplate) MaterialTheme.colorScheme.primary else Color.Transparent)
-                                            .clickable { useTasksTemplate = true }
-                                            .padding(vertical = 10.dp, horizontal = 4.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            "Ikut Template Saran",
-                                            color = if (useTasksTemplate) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (!useTasksTemplate) MaterialTheme.colorScheme.primary else Color.Transparent)
-                                            .clickable { useTasksTemplate = false }
-                                            .padding(vertical = 10.dp, horizontal = 4.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            "Kustom Sendiri (Kosong)",
-                                            color = if (!useTasksTemplate) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = if (useTasksTemplate)
-                                        "✓ Sistem otomatis membuat checklist timeline tugas persiapan ±35 item sesuai agama & adat."
-                                    else
-                                        "✓ Timeline tugas akan kosong. Anda dapat menyusun tugas dari awal sesuai kebutuhan.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
                         }
                     }
                 }
+
             }
         },
         confirmButton = {
@@ -905,20 +534,9 @@ fun ProfileFormDialog(
                             name = name.trim(),
                             iconName = selectedIcon,
                             colorHex = selectedColor,
-                            mode = selectedMode
+                            mode = "EXPENSE"
                         )
-                        val weddingProfile = if (selectedMode == "WEDDING") {
-                            WeddingProfileEntity(
-                                groomName = groomName.ifBlank { name.trim() },
-                                brideName = brideName.ifBlank { "Pasangan" },
-                                weddingDate = weddingDateMillis,
-                                totalBudgetCap = budgetCap.replace(Regex("[^0-9]"), "").toDoubleOrNull() ?: 0.0,
-                                religionType = religionType,
-                                culturalPresetGroom = culturalPresetGroom,
-                                culturalPresetBride = culturalPresetBride
-                            )
-                        } else null
-                        onSave(savedProfile, weddingProfile, useTasksTemplate)
+                        onSave(savedProfile)
                     }
                 }
             ) {
@@ -929,18 +547,4 @@ fun ProfileFormDialog(
             TextButton(onClick = onDismiss) { Text("Batal") }
         }
     )
-
-    if (showDatePicker) {
-        val dpState = rememberDatePickerState(initialSelectedDateMillis = weddingDateMillis)
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    dpState.selectedDateMillis?.let { weddingDateMillis = it }
-                    showDatePicker = false
-                }) { Text("Pilih") }
-            },
-            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Batal") } }
-        ) { DatePicker(state = dpState) }
-    }
 }

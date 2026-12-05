@@ -20,7 +20,6 @@ import com.trackit.app.data.repository.AccessLevel
 import com.trackit.app.data.repository.AuthRepository
 import com.trackit.app.data.local.PreferencesManager
 import com.trackit.app.ui.admin.AdminDashboardScreen
-import com.trackit.app.ui.auth.ModuleSelectionScreen
 import com.trackit.app.ui.auth.PendingVerificationScreen
 import com.trackit.app.ui.budget.CategoryBudgetScreen
 import com.trackit.app.ui.chart.ChartScreen
@@ -44,9 +43,7 @@ fun TrackItNavHost(
     authRepository: AuthRepository,
     preferencesManager: PreferencesManager,
     onExportPdf: (title: String, startDate: Long, endDate: Long, typeFilter: String) -> Unit,
-    onExportCsv: (title: String, startDate: Long, endDate: Long, typeFilter: String) -> Unit,
-    onExportWeddingPdf: (profileId: String, profileName: String) -> Unit = { _, _ -> },
-    onExportWeddingCsv: (profileId: String, profileName: String) -> Unit = { _, _ -> }
+    onExportCsv: (title: String, startDate: Long, endDate: Long, typeFilter: String) -> Unit
 ) {
     // Shared DashboardViewModel for profile data
     val dashboardViewModel: DashboardViewModel = hiltViewModel()
@@ -70,8 +67,7 @@ fun TrackItNavHost(
             Screen.ProfileManagement.route,
             Screen.Login.route,
             Screen.PendingVerification.route,
-            Screen.Welcome.route,
-            Screen.ModuleSelection.route
+            Screen.Welcome.route
         )
         // Only act when data has fully settled
         val dataReady = !isLoading && !isSyncing
@@ -79,82 +75,20 @@ fun TrackItNavHost(
         val isCurrentRouteSafe = safeRoutes.any { safe ->
             currentRoute == safe || currentBaseRoute == safe.substringBefore("?").substringBefore("/")
         }
-        if (accessLevel == AccessLevel.WEDDING) {
+        if (accessLevel in listOf(AccessLevel.EXPENSE, AccessLevel.BOTH, AccessLevel.ADMIN)) {
             val currentActive = dashboardUiState.activeProfile
             val allProfiles = dashboardUiState.allProfiles
-            if (currentActive == null || currentActive.mode != "WEDDING") {
-                val weddingProfile = allProfiles.find { it.mode == "WEDDING" }
+            if (currentActive == null) {
+                val firstProfile = allProfiles.firstOrNull()
                 when {
-                    weddingProfile != null && currentActive?.id != weddingProfile.id -> {
-                        dashboardViewModel.switchProfile(weddingProfile.id)
-                    }
-                    dataReady && !isCurrentRouteSafe && weddingProfile == null -> {
-                        navController.navigate(Screen.ProfileManagement.createRoute("WEDDING"))
-                    }
-                }
-            }
-        } else if (accessLevel == AccessLevel.EXPENSE) {
-            val currentActive = dashboardUiState.activeProfile
-            val allProfiles = dashboardUiState.allProfiles
-            if (currentActive == null || currentActive.mode == "WEDDING") {
-                val expenseProfile = allProfiles.find { it.mode != "WEDDING" }
-                when {
-                    expenseProfile != null && currentActive?.id != expenseProfile.id -> {
-                        dashboardViewModel.switchProfile(expenseProfile.id)
-                    }
-                    dataReady && !isCurrentRouteSafe && expenseProfile == null -> {
-                        navController.navigate(Screen.ProfileManagement.createRoute("EXPENSE"))
-                    }
-                }
-            }
-        } else if (accessLevel == AccessLevel.BOTH || accessLevel == AccessLevel.ADMIN) {
-            val currentActive = dashboardUiState.activeProfile
-            val allProfiles = dashboardUiState.allProfiles
-            if (currentActive == null && allProfiles.isNotEmpty()) {
-                val firstProfile = allProfiles.first()
-                if (currentActive?.id != firstProfile.id) {
-                    dashboardViewModel.switchProfile(firstProfile.id)
+                    firstProfile != null -> dashboardViewModel.switchProfile(firstProfile.id)
+                    dataReady && !isCurrentRouteSafe -> navController.navigate(Screen.ProfileManagement.createRoute("EXPENSE"))
                 }
             }
         }
     }
 
-    // === SMART ROUTER: Wedding mode check ===
-    val nonWeddingRoutes = setOf(
-        Screen.ProfileManagement.route,
-        Screen.ModuleSelection.route,
-        Screen.Login.route,
-        Screen.PendingVerification.route,
-        Screen.Welcome.route,
-        Screen.AdminDashboard.route
-    )
-    val activeProfile = dashboardUiState.activeProfile
-    if (activeProfile?.mode == "WEDDING" && activeProfile.weddingProfileId != null &&
-        currentRoute !in nonWeddingRoutes) {
-        val weddingNavController = rememberNavController()
-        WeddingNavHost(
-            navController = weddingNavController,
-            weddingProfileId = activeProfile.weddingProfileId,
-            onNavigateToMainProfile = {
-                navController.navigate(Screen.ProfileManagement.createRoute())
-            },
-            onExportPdf = onExportPdf,
-            onExportCsv = onExportCsv,
-            onExportWeddingPdf = onExportWeddingPdf,
-            onExportWeddingCsv = onExportWeddingCsv,
-            onNavigateToLogin = {
-                navController.navigate(Screen.Login.route) {
-                    popUpTo(0) { inclusive = true }
-                }
-            },
-            onNavigateToModuleSelection = {
-                navController.navigate(Screen.ModuleSelection.route)
-            }
-        )
-        return
-    }
-
-    // === EXPENSE TRACKER (default) ===
+    // === EXPENSE TRACKER ===
 
     val hideNavBarRoutes = setOf(
         Screen.AddTransaction.route.substringBefore("?"),
@@ -167,7 +101,6 @@ fun TrackItNavHost(
         Screen.Login.route,
         Screen.Welcome.route,
         Screen.PendingVerification.route,
-        Screen.ModuleSelection.route,
         Screen.AdminDashboard.route
     )
     val currentBase = currentRoute?.substringBefore("?")?.substringBefore("/")
@@ -305,9 +238,6 @@ fun TrackItNavHost(
                     },
                     onNavigateToLogin = {
                         navController.navigate(Screen.Login.route)
-                    },
-                    onNavigateToModuleSelection = {
-                        navController.navigate(Screen.ModuleSelection.route)
                     }
                 )
             }
@@ -340,7 +270,6 @@ fun TrackItNavHost(
                     },
                     onProfileCreated = {
                         navController.navigate(Screen.Dashboard.route) {
-                            popUpTo(Screen.ModuleSelection.route) { inclusive = true }
                             popUpTo(Screen.ProfileManagement.route) { inclusive = true }
                         }
                     }
@@ -363,7 +292,6 @@ fun TrackItNavHost(
                         val dest = when (level) {
                             AccessLevel.ADMIN -> Screen.AdminDashboard.route
                             AccessLevel.NONE -> Screen.PendingVerification.route
-                            AccessLevel.BOTH -> Screen.ModuleSelection.route
                             else -> Screen.Dashboard.route
                         }
                         navController.navigate(dest) {
@@ -399,47 +327,12 @@ fun TrackItNavHost(
                         // Same as login: always go to Dashboard so smart router can
                         // redirect after sync completes, not before.
                         val dest = when (level) {
-                            AccessLevel.BOTH -> Screen.ModuleSelection.route
                             AccessLevel.ADMIN -> Screen.AdminDashboard.route
                             AccessLevel.NONE -> Screen.PendingVerification.route
                             else -> Screen.Dashboard.route
                         }
                         navController.navigate(dest) {
                             popUpTo(Screen.PendingVerification.route) { inclusive = true }
-                        }
-                    },
-                    onLogout = {
-                        authViewModel.signOut()
-                        navController.navigate(Screen.Login.route) {
-                            popUpTo(0) { inclusive = true }
-                        }
-                    }
-                )
-            }
-
-            composable(Screen.ModuleSelection.route) {
-                ModuleSelectionScreen(
-                    onSelectExpense = {
-                        val expenseProfile = dashboardUiState.allProfiles.firstOrNull { it.mode != "WEDDING" }
-                        if (expenseProfile != null) {
-                            dashboardViewModel.switchProfile(expenseProfile.id)
-                            navController.navigate(Screen.Dashboard.route) {
-                                popUpTo(Screen.ModuleSelection.route) { inclusive = true }
-                            }
-                        } else {
-                            navController.navigate(Screen.ProfileManagement.createRoute("EXPENSE"))
-                        }
-                    },
-                    onSelectWedding = {
-                        // Switch to wedding profile then navigate
-                        val weddingProfile = dashboardUiState.allProfiles.firstOrNull { it.mode == "WEDDING" }
-                        if (weddingProfile != null) {
-                            dashboardViewModel.switchProfile(weddingProfile.id)
-                            navController.navigate(Screen.Dashboard.route) {
-                                popUpTo(Screen.ModuleSelection.route) { inclusive = true }
-                            }
-                        } else {
-                            navController.navigate(Screen.ProfileManagement.createRoute("WEDDING"))
                         }
                     },
                     onLogout = {

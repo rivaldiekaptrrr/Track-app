@@ -18,7 +18,6 @@ sealed class AuthResult {
 object AccessLevel {
     const val NONE = "NONE"
     const val EXPENSE = "EXPENSE"
-    const val WEDDING = "WEDDING"
     const val BOTH = "BOTH"
     const val ADMIN = "ADMIN"
 }
