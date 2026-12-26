@@ -9,9 +9,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -46,7 +46,7 @@ private val MONTH_LABELS = listOf("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChartScreen(
-    onNavigateBack: () -> Unit,
+    onOpenDrawer: () -> Unit = {},
     onNavigateToCategoryDetail: (categoryId: String, month: Long, type: String) -> Unit = { _, _, _ -> },
     onNavigateToSearch: () -> Unit = {},
     viewModel: ChartViewModel = hiltViewModel()
@@ -62,8 +62,8 @@ fun ChartScreen(
         TopAppBar(
             title = { Text("Statistik", fontWeight = FontWeight.SemiBold) },
             navigationIcon = {
-                IconButton(onClick = onNavigateBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                IconButton(onClick = onOpenDrawer) {
+                    Icon(Icons.Default.Menu, contentDescription = "Menu")
                 }
             },
             actions = {
@@ -104,37 +104,6 @@ private fun PieChartTab(
     onNavigateToSearch: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        // Quick Search Button Trigger
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .clickable { onNavigateToSearch() },
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-            shape = RoundedCornerShape(14.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = "Cari",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = "Cari transaksi...",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
         if (!uiState.isExpenseOnlyMode) {
             Spacer(modifier = Modifier.height(8.dp))
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {

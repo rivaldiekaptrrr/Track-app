@@ -37,27 +37,14 @@ import android.net.Uri
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    onNavigateBack: () -> Unit,
-    onExportPdf: (title: String, startDate: Long, endDate: Long, typeFilter: String) -> Unit,
-    onExportCsv: (title: String, startDate: Long, endDate: Long, typeFilter: String) -> Unit,
-    onNavigateToCustomKeywords: () -> Unit,
-    onNavigateToCategoryBudget: () -> Unit,
+    onOpenDrawer: () -> Unit = {},
     onNavigateToLogin: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var showExportDialog by remember { mutableStateOf(false) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var isDeletingAccount by remember { mutableStateOf(false) }
-
-    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        uri?.let { 
-            BackupManager.isRestoring = true
-            BackupManager.restoreDatabase(context, it)
-            Toast.makeText(context, "Silakan tutup aplikasi secara manual dari Recent Apps dan buka kembali.", Toast.LENGTH_LONG).show()
-        }
-    }
 
     LaunchedEffect(uiState.savedSuccessfully) {
         if (uiState.savedSuccessfully) {
@@ -74,8 +61,8 @@ fun SettingsScreen(
                     Text("Pengaturan", fontWeight = FontWeight.SemiBold)
                 },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
+                    IconButton(onClick = onOpenDrawer) {
+                        Icon(Icons.Default.Menu, contentDescription = "Menu")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -93,150 +80,9 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
 
-            // 0. Akun & Sinkronisasi
+            // 1. Anggaran & Mode (Akun & Sign Out moved to Sidebar header/footer)
             Text(
-                text = "Akun & Lisensi",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 4.dp)
-            )
-
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp),
-                colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(52.dp),
-                            shape = RoundedCornerShape(26.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (uiState.isOnlineMode) Icons.Default.CloudDone else Icons.Default.AccountCircle,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = if (uiState.isOnlineMode && uiState.currentUserEmail != null) "Akun Terhubung" else "Mode Lokal / Offline",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (uiState.isOnlineMode) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-                                            else MaterialTheme.colorScheme.surfaceVariant
-                                ) {
-                                    Text(
-                                        text = if (uiState.isOnlineMode) "Cloud Active" else "Offline",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (uiState.isOnlineMode) MaterialTheme.colorScheme.primary
-                                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = if (uiState.isOnlineMode) (uiState.currentUserEmail ?: "Terhubung ke Firebase")
-                                       else "Data tersimpan secara lokal di perangkat ini",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = when (uiState.accessLevel) {
-                                    AccessLevel.ADMIN -> MaterialTheme.colorScheme.tertiaryContainer
-                                    AccessLevel.BOTH -> MaterialTheme.colorScheme.primaryContainer
-                                    AccessLevel.EXPENSE -> MaterialTheme.colorScheme.secondaryContainer
-                                    else -> MaterialTheme.colorScheme.surfaceVariant
-                                }
-                            ) {
-                                Text(
-                                    text = when (uiState.accessLevel) {
-                                        AccessLevel.ADMIN -> "Super Admin 👑"
-                                        AccessLevel.BOTH -> "Lisensi: FULL ACCESS ⭐"
-                                        AccessLevel.EXPENSE -> "Lisensi: EXPENSE"
-                                        else -> "Belum Terverifikasi"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = when (uiState.accessLevel) {
-                                        AccessLevel.ADMIN -> MaterialTheme.colorScheme.onTertiaryContainer
-                                        AccessLevel.BOTH -> MaterialTheme.colorScheme.onPrimaryContainer
-                                        AccessLevel.EXPENSE -> MaterialTheme.colorScheme.onSecondaryContainer
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    if (uiState.isOnlineMode && uiState.currentUserEmail != null) {
-                        OutlinedButton(
-                            onClick = {
-                                viewModel.signOut()
-                                onNavigateToLogin()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        ) {
-                            Icon(Icons.Default.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Sign Out")
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedButton(
-                            onClick = { showDeleteAccountDialog = true },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            )
-                        ) {
-                            Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Delete Account")
-                        }
-                    } else {
-                        Button(
-                            onClick = { onNavigateToLogin() },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                        ) {
-                            Icon(Icons.Default.Login, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Masuk / Buat Akun Cloud")
-                        }
-                    }
-                }
-            }
-
-            // 1. Fitur & Anggaran (Core Features)
-            Text(
-                text = "Fitur & Anggaran",
+                text = "Anggaran & Mode",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
@@ -310,26 +156,6 @@ fun SettingsScreen(
                     }
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
-
-                    // Budget per Kategori Navigation
-                    SettingsRowItem(
-                        icon = Icons.Default.Category,
-                        title = "Budget per Kategori",
-                        subtitle = "Atur batas pengeluaran spesifik per kategori",
-                        onClick = onNavigateToCategoryBudget
-                    )
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-
-                    // Manajemen Kategori Navigation
-                    SettingsRowItem(
-                        icon = Icons.Default.List,
-                        title = "Manajemen Kategori",
-                        subtitle = "Tambah, edit, dan atur kategori transaksi",
-                        onClick = onNavigateToCustomKeywords
-                    )
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
 
                     // Mode Khusus Pengeluaran Toggle
                     Row(
@@ -635,9 +461,9 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Data & Ekspor (Data Management)
+            // 2.5 Filter Statistik (Dompet management moved to Sidebar)
             Text(
-                text = "Data & Ekspor",
+                text = "Filter Statistik",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
@@ -651,28 +477,54 @@ fun SettingsScreen(
                 colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
-                    // Export PDF/Excel
-                    SettingsRowItem(
-                        icon = Icons.Default.PictureAsPdf,
-                        title = "Ekspor Laporan (PDF / Excel)",
-                        subtitle = "Cetak & unduh laporan keuangan terstruktur",
-                        onClick = { showExportDialog = true },
-                        iconTint = MaterialTheme.colorScheme.error
-                    )
-
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Sertakan Transfer di Statistik", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Text("Hitung perpindahan antar-dompet dalam total bulanan", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = uiState.includeTransfersInAnalytics,
+                            onCheckedChange = { viewModel.toggleIncludeTransfers(it) }
+                        )
+                    }
                     HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-
-                    // Restore Manual
-                    SettingsRowItem(
-                        icon = Icons.Default.SettingsBackupRestore,
-                        title = "Pemulihan Data Manual (.db)",
-                        subtitle = "Muat ulang data transaksi dari file cadangan lokal",
-                        onClick = { restoreLauncher.launch(arrayOf("application/octet-stream", "*/*")) }
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Sertakan Penyesuaian Saldo", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Text("Hitung koreksi saldo aktual dalam total bulanan", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = uiState.includeAdjustmentsInAnalytics,
+                            onCheckedChange = { viewModel.toggleIncludeAdjustments(it) }
+                        )
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Sertakan Hutang / Piutang", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Text("Hitung transfer ke/dari kontak hutang di grafik", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = uiState.includeDebtInAnalytics,
+                            onCheckedChange = { viewModel.toggleIncludeDebt(it) }
+                        )
+                    }
                 }
             }
 
-            // 4. Informasi & Pembaruan Aplikasi (App Info)
+            // 3. Informasi & Pembaruan Aplikasi (Export & Restore moved to Sidebar)
             Text(
                 text = "Informasi Aplikasi",
                 style = MaterialTheme.typography.titleMedium,
@@ -753,23 +605,23 @@ fun SettingsScreen(
                 }
             }
 
+            if (uiState.isOnlineMode && uiState.currentUserEmail != null) {
+                OutlinedButton(
+                    onClick = { showDeleteAccountDialog = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Delete Account")
+                }
+            }
+
             Spacer(modifier = Modifier.height(24.dp))
         }
-    }
-
-    if (showExportDialog) {
-        ExportReportDialog(
-            onDismiss = { showExportDialog = false },
-            isExpenseOnlyMode = uiState.isExpenseOnlyMode,
-            onExportPdf = { title, startDate, endDate, typeFilter ->
-                showExportDialog = false
-                onExportPdf(title, startDate, endDate, typeFilter)
-            },
-            onExportCsv = { title, startDate, endDate, typeFilter ->
-                showExportDialog = false
-                onExportCsv(title, startDate, endDate, typeFilter)
-            }
-        )
     }
 
     if (showDeleteAccountDialog) {

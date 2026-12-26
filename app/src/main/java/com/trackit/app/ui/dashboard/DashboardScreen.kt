@@ -15,9 +15,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import com.trackit.app.ui.nfc.NfcViewModel
-import com.trackit.app.ui.nfc.NfcUiState
-import com.trackit.app.ui.nfc.NfcScanBottomSheet
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,30 +46,20 @@ import androidx.core.content.ContextCompat
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
+    onOpenDrawer: () -> Unit = {},
     onAddTransaction: () -> Unit,
     onEditTransaction: (String) -> Unit,
-    onNavigateToProfiles: () -> Unit = {},
+    onNavigateToSettings: () -> Unit = {},
+    onNavigateToTransactions: () -> Unit = {},
     onAddTransactionWithVoice: () -> Unit = {},
-    viewModel: DashboardViewModel = hiltViewModel(),
-    nfcViewModel: NfcViewModel = hiltViewModel()
+    onNavigateToAccounts: () -> Unit = {},
+    viewModel: DashboardViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val nfcUiState by nfcViewModel.uiState.collectAsStateWithLifecycle()
-    val nfcCategories by nfcViewModel.categories.collectAsStateWithLifecycle()
-    val recordSuccessMessage by nfcViewModel.recordSuccessMessage.collectAsStateWithLifecycle()
-    var showNfcSheet by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf<String?>(null) }
     val haptic = LocalHapticFeedback.current
-    val selectedMonth by viewModel.selectedMonth.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
-
-    // Buka bottom sheet secara otomatis saat kartu e-Money terdeteksi di latar belakang
-    LaunchedEffect(nfcUiState) {
-        if (nfcUiState is NfcUiState.Success || nfcUiState is NfcUiState.Error) {
-            showNfcSheet = true
-        }
-    }
     var hasNotificationPermission by remember {
         mutableStateOf(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -101,24 +88,29 @@ fun DashboardScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Dashboard") },
+                title = { Text("Beranda", fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    IconButton(onClick = onOpenDrawer) {
+                        Icon(Icons.Default.Menu, contentDescription = "Menu")
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Transparent
                 ),
                 actions = {
-                    IconButton(onClick = onNavigateToProfiles) {
+                    IconButton(onClick = onNavigateToSettings) {
                         val photoUrl = FirebaseAuth.getInstance().currentUser?.photoUrl
                         if (photoUrl != null) {
                             AsyncImage(
                                 model = photoUrl,
-                                contentDescription = "Profil",
+                                contentDescription = "Pengaturan Akun",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .size(28.dp)
                                     .clip(CircleShape)
                             )
                         } else {
-                            Icon(Icons.Default.Person, contentDescription = "Profil")
+                            Icon(Icons.Default.Person, contentDescription = "Pengaturan Akun")
                         }
                     }
                 }
@@ -220,137 +212,42 @@ fun DashboardScreen(
                         monthlyBudget = uiState.monthlyBudget,
                         budgetRemaining = uiState.budgetRemaining,
                         lastSyncTime = uiState.lastSyncTime,
-                        isExpenseOnlyMode = uiState.isExpenseOnlyMode
+                        isExpenseOnlyMode = uiState.isExpenseOnlyMode,
+                        onNavigateToAccounts = onNavigateToAccounts
                     )
                 }
 
-                if (nfcViewModel.isNfcSupported(context)) {
-                    item {
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable {
-                                    showNfcSheet = true
-                                    nfcViewModel.checkAndStartScanning(context)
-                                },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                            )
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.size(44.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Default.Nfc,
-                                            contentDescription = "Cek Saldo e-Money",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.width(14.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Cek Saldo e-Money (NFC)",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "Tempel kartu untuk cek saldo & mutasi instan",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Month Navigation + Recent Transactions Header
+                // Recent Transactions Header (no month switcher here; moved to Transaksi tab)
                 item {
-                    Column {
-                        // Month navigator
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Transaksi Terakhir",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        TextButton(onClick = onNavigateToTransactions) {
                             Text(
-                                "Transaksi",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground
+                                "Lihat semua",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
                             )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.navigateToPreviousMonth()
-                                    },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.ChevronLeft,
-                                        contentDescription = "Bulan sebelumnya",
-                                        modifier = Modifier.size(20.dp),
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                Text(
-                                    DateUtils.formatMonthYear(selectedMonth),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (viewModel.isCurrentMonth()) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                IconButton(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.navigateToNextMonth()
-                                    },
-                                    enabled = !viewModel.isCurrentMonth(),
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.ChevronRight,
-                                        contentDescription = "Bulan berikutnya",
-                                        modifier = Modifier.size(20.dp),
-                                        tint = if (!viewModel.isCurrentMonth()) MaterialTheme.colorScheme.primary
-                                               else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
                         }
                     }
                 }
 
-                if (uiState.recentTransactions.isEmpty()) {
+                val latestTransactions = uiState.recentTransactions.take(5)
+                if (latestTransactions.isEmpty()) {
                     item {
                         EmptyState(onTryVoice = onAddTransactionWithVoice)
                     }
                 } else {
                     items(
-                        items = uiState.recentTransactions,
+                        items = latestTransactions,
                         key = { it.transaction.id }
                     ) { txWithCategory ->
                         TransactionItem(
@@ -396,30 +293,6 @@ fun DashboardScreen(
             )
         }
     }
-
-    if (showNfcSheet) {
-        NfcScanBottomSheet(
-            uiState = nfcUiState,
-            categories = nfcCategories,
-            recordSuccessMessage = recordSuccessMessage,
-            onClearRecordSuccessMessage = { nfcViewModel.clearRecordSuccessMessage() },
-            onDismiss = {
-                showNfcSheet = false
-                nfcViewModel.resetState()
-            },
-            onRetry = {
-                nfcViewModel.retryScanning(context)
-            },
-            onRecordExpense = { _, _ ->
-                showNfcSheet = false
-                nfcViewModel.resetState()
-                onAddTransaction()
-            },
-            onRecordLastTransaction = { category, keyword, customLoc ->
-                nfcViewModel.recordLastTransaction(category, keyword, customLoc)
-            }
-        )
-    }
 }
 
 @Composable
@@ -430,7 +303,8 @@ private fun SummarySection(
     monthlyBudget: Double,
     budgetRemaining: Double,
     lastSyncTime: Long,
-    isExpenseOnlyMode: Boolean = false
+    isExpenseOnlyMode: Boolean = false,
+    onNavigateToAccounts: () -> Unit = {}
 ) {
     val saldoAktif = allTimeBalance  // gunakan saldo akumulatif, bukan hanya bulan ini
     var isBalanceVisible by remember { mutableStateOf(true) }
@@ -606,6 +480,7 @@ private fun SummarySection(
                 }
 
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -638,6 +513,8 @@ fun TransactionItem(
 ) {
     val tx = transactionWithCategory.transaction
     val category = transactionWithCategory.category
+    val isTransfer = !tx.transferId.isNullOrBlank()
+    val isAdjustment = tx.isAdjustment
 
     Card(
         modifier = Modifier
@@ -661,36 +538,51 @@ fun TransactionItem(
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Category Icon (Categorical Squircle Badge)
+            // Category / Transfer / Adjustment Icon
+            val badgeTint = when {
+                isTransfer -> MaterialTheme.colorScheme.primary
+                isAdjustment -> Color(0xFF546E7A)
+                category != null -> CategoryIconMapper.parseColor(category.colorHex)
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
             Box(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(
-                        if (category != null)
-                            CategoryIconMapper.parseColor(category.colorHex).copy(alpha = 0.20f)
-                        else
-                            MaterialTheme.colorScheme.surfaceVariant
-                    ),
+                    .background(badgeTint.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = CategoryIconMapper.getIcon(category?.iconName ?: ""),
+                    imageVector = when {
+                        isTransfer -> Icons.Default.SwapHoriz
+                        isAdjustment -> Icons.Default.Tune
+                        else -> CategoryIconMapper.getIcon(category?.iconName ?: "")
+                    },
                     contentDescription = null,
-                    tint = if (category != null)
-                        CategoryIconMapper.parseColor(category.colorHex)
-                    else
-                        MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = badgeTint,
                     modifier = Modifier.size(24.dp)
                 )
             }
 
             Spacer(modifier = Modifier.width(12.dp))
 
-            // Description & Category
+            // Description & Category / Transfer label
             Column(modifier = Modifier.weight(1f)) {
+                val primaryTitle = when {
+                    isTransfer -> transactionWithCategory.transferLabel ?: tx.description.ifEmpty { "Transfer" }
+                    else -> tx.description.ifEmpty {
+                        if (isAdjustment) "Penyesuaian Saldo" else (category?.name ?: "Transaksi")
+                    }
+                }
+                val subtitleLabel = when {
+                    isTransfer && transactionWithCategory.transferFee > 0.0 ->
+                        "Transfer • Admin ${CurrencyUtils.formatRupiah(transactionWithCategory.transferFee)} • ${DateUtils.formatDate(tx.date)}"
+                    isTransfer -> "Transfer • ${DateUtils.formatDate(tx.date)}"
+                    isAdjustment -> "Penyesuaian${transactionWithCategory.accountName?.let { " • $it" } ?: ""} • ${DateUtils.formatDate(tx.date)}"
+                    else -> "${category?.name ?: "Lainnya"}${transactionWithCategory.accountName?.let { " • $it" } ?: ""} • ${DateUtils.formatDate(tx.date)}"
+                }
                 Text(
-                    text = tx.description.ifEmpty { category?.name ?: "Transaksi" },
+                    text = primaryTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -698,20 +590,30 @@ fun TransactionItem(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${category?.name ?: "Lainnya"} • ${DateUtils.formatDate(tx.date)}",
+                    text = subtitleLabel,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
             // Amount
             Column(horizontalAlignment = Alignment.End) {
                 val isIncome = tx.type == "INCOME"
-                val sign = if (isIncome) "+" else "-"
-                val amountColor = if (isIncome) Color(0xFF81C784) else MaterialTheme.colorScheme.error
+                val sign = when {
+                    isTransfer -> ""
+                    isIncome -> "+"
+                    else -> "-"
+                }
+                val amountColor = when {
+                    isTransfer -> MaterialTheme.colorScheme.primary
+                    isIncome -> Color(0xFF81C784)
+                    else -> MaterialTheme.colorScheme.error
+                }
 
                 Text(
-                    text = "$sign ${CurrencyUtils.formatRupiah(tx.amount)}",
+                    text = "$sign ${CurrencyUtils.formatRupiah(tx.amount)}".trim(),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = amountColor
