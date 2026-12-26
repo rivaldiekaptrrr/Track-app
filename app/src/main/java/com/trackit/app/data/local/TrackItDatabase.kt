@@ -6,12 +6,18 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.trackit.app.data.local.dao.AccountDao
+import com.trackit.app.data.local.dao.AccountGroupDao
 import com.trackit.app.data.local.dao.BudgetSettingDao
 import com.trackit.app.data.local.dao.CategoryDao
 import com.trackit.app.data.local.dao.TransactionDao
+import com.trackit.app.data.local.dao.TransferDao
+import com.trackit.app.data.local.entity.AccountEntity
+import com.trackit.app.data.local.entity.AccountGroupEntity
 import com.trackit.app.data.local.entity.BudgetSettingEntity
 import com.trackit.app.data.local.entity.CategoryEntity
 import com.trackit.app.data.local.entity.TransactionEntity
+import com.trackit.app.data.local.entity.TransferEntity
 import com.trackit.app.data.local.dao.NfcLocationDao
 import com.trackit.app.data.local.entity.NfcLocationEntity
 import kotlinx.coroutines.CoroutineScope
@@ -23,11 +29,13 @@ import kotlinx.coroutines.launch
         TransactionEntity::class,
         CategoryEntity::class,
         BudgetSettingEntity::class,
-        com.trackit.app.data.local.entity.ProfileEntity::class,
         com.trackit.app.data.local.entity.CategoryBudgetEntity::class,
-        NfcLocationEntity::class
+        NfcLocationEntity::class,
+        AccountGroupEntity::class,
+        AccountEntity::class,
+        TransferEntity::class
     ],
-    version = 17,
+    version = 19,
     exportSchema = false
 )
 abstract class TrackItDatabase : RoomDatabase() {
@@ -35,9 +43,11 @@ abstract class TrackItDatabase : RoomDatabase() {
     abstract fun transactionDao(): TransactionDao
     abstract fun categoryDao(): CategoryDao
     abstract fun budgetSettingDao(): BudgetSettingDao
-    abstract fun profileDao(): com.trackit.app.data.local.dao.ProfileDao
     abstract fun categoryBudgetDao(): com.trackit.app.data.local.dao.CategoryBudgetDao
     abstract fun nfcLocationDao(): NfcLocationDao
+    abstract fun accountGroupDao(): AccountGroupDao
+    abstract fun accountDao(): AccountDao
+    abstract fun transferDao(): TransferDao
 
     companion object {
         /**
@@ -465,6 +475,440 @@ abstract class TrackItDatabase : RoomDatabase() {
                 """)
                 db.execSQL("DROP TABLE `profiles`")
                 db.execSQL("ALTER TABLE `profiles_new` RENAME TO `profiles`")
+            }
+        }
+
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val now = System.currentTimeMillis()
+
+                // 1. Create new Account Groups, Accounts, and Transfers tables (no profileId)
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `account_groups` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `sortOrder` INTEGER NOT NULL DEFAULT 0,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                """.trimIndent())
+
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `accounts` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `currency` TEXT NOT NULL DEFAULT 'IDR',
+                        `initialBalance` REAL NOT NULL DEFAULT 0.0,
+                        `iconName` TEXT NOT NULL DEFAULT 'account_balance_wallet',
+                        `colorHex` TEXT NOT NULL DEFAULT '#1565C0',
+                        `groupId` TEXT,
+                        `sortOrder` INTEGER NOT NULL DEFAULT 0,
+                        `excludeFromAllAccounts` INTEGER NOT NULL DEFAULT 0,
+                        `kind` TEXT NOT NULL DEFAULT 'REGULAR',
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`groupId`) REFERENCES `account_groups`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_accounts_groupId` ON `accounts` (`groupId`)")
+
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `transfers` (
+                        `id` TEXT NOT NULL,
+                        `fromAccountId` TEXT NOT NULL,
+                        `toAccountId` TEXT NOT NULL,
+                        `date` INTEGER NOT NULL,
+                        `note` TEXT NOT NULL DEFAULT '',
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`fromAccountId`) REFERENCES `accounts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`toAccountId`) REFERENCES `accounts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transfers_fromAccountId` ON `transfers` (`fromAccountId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transfers_toAccountId` ON `transfers` (`toAccountId`)")
+
+                // 2. Preserve old profiles as Account Groups + default 'Tunai' account per old profile
+                val createdAccountIds = mutableSetOf<String>()
+                var createdCount = 0
+                val profileCursor = db.query("SELECT id, name FROM profiles ORDER BY id ASC")
+                profileCursor.use {
+                    while (it.moveToNext()) {
+                        val oldProfileId = it.getLong(0)
+                        val oldName = it.getString(1).ifBlank { "Profil $oldProfileId" }
+                        val groupId = "group_profile_$oldProfileId"
+                        val defaultAccountId = "default_cash_$oldProfileId"
+                        db.execSQL(
+                            """
+                            INSERT OR IGNORE INTO `account_groups`
+                            (`id`, `name`, `sortOrder`, `createdAt`, `updatedAt`)
+                            VALUES (?, ?, ?, ?, ?)
+                            """.trimIndent(),
+                            arrayOf(groupId, oldName, createdCount, now, now)
+                        )
+                        db.execSQL(
+                            """
+                            INSERT OR IGNORE INTO `accounts`
+                            (`id`, `name`, `currency`, `initialBalance`, `iconName`, `colorHex`, `groupId`, `sortOrder`, `excludeFromAllAccounts`, `kind`, `createdAt`, `updatedAt`)
+                            VALUES (?, 'Tunai', 'IDR', 0.0, 'payments', '#2E7D32', ?, ?, 0, 'REGULAR', ?, ?)
+                            """.trimIndent(),
+                            arrayOf(defaultAccountId, groupId, createdCount, now, now)
+                        )
+                        createdAccountIds.add(defaultAccountId)
+                        createdCount++
+                    }
+                }
+                // Edge case: ensure every distinct profileId referenced by transactions has a backing account (M-4)
+                val txProfileCursor = db.query("SELECT DISTINCT profileId FROM transactions ORDER BY profileId ASC")
+                txProfileCursor.use {
+                    while (it.moveToNext()) {
+                        val txProfileId = it.getLong(0)
+                        val accountId = "default_cash_$txProfileId"
+                        if (createdAccountIds.add(accountId)) {
+                            db.execSQL(
+                                """
+                                INSERT OR IGNORE INTO `accounts`
+                                (`id`, `name`, `currency`, `initialBalance`, `iconName`, `colorHex`, `groupId`, `sortOrder`, `excludeFromAllAccounts`, `kind`, `createdAt`, `updatedAt`)
+                                VALUES (?, ?, 'IDR', 0.0, 'payments', '#2E7D32', NULL, ?, 0, 'REGULAR', ?, ?)
+                                """.trimIndent(),
+                                arrayOf(accountId, if (txProfileId == 1L) "Tunai" else "Tunai $txProfileId", createdCount, now, now)
+                            )
+                            createdCount++
+                        }
+                    }
+                }
+                if (createdCount == 0) {
+                    db.execSQL(
+                        """
+                        INSERT OR IGNORE INTO `accounts`
+                        (`id`, `name`, `currency`, `initialBalance`, `iconName`, `colorHex`, `groupId`, `sortOrder`, `excludeFromAllAccounts`, `kind`, `createdAt`, `updatedAt`)
+                        VALUES ('default_cash_1', 'Tunai', 'IDR', 0.0, 'payments', '#2E7D32', NULL, 0, 0, 'REGULAR', ?, ?)
+                        """.trimIndent(),
+                        arrayOf(now, now)
+                    )
+                }
+
+                // 3. Stage child & parent data in FK-free *_tmp tables first (prevents FK cascade wiping data - C-1)
+                db.execSQL("""
+                    CREATE TABLE `transactions_tmp` AS
+                    SELECT
+                        `id`, `amount`, `description`, `categoryId`, `date`, `createdAt`,
+                        `isRecurring`, `recurringType`, `recurringDayOfMonth`, `parentRecurringId`,
+                        `lastGeneratedDate`, `type`, 'default_cash_' || `profileId` AS `accountId`,
+                        NULL AS `transferId`, 0 AS `isAdjustment`
+                    FROM `transactions`
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE `category_budgets_tmp` AS
+                    SELECT `categoryId`, `amount`, `alertPercentage`, `lastWarningMonth`
+                    FROM `category_budgets`
+                """.trimIndent())
+                db.execSQL("""
+                    CREATE TABLE `categories_tmp` AS
+                    SELECT `id`, `name`, `iconName`, `colorHex`, `customKeywords`, `type`, `isHidden`
+                    FROM `categories`
+                """.trimIndent())
+
+                // 4. Drop old child tables before parent
+                db.execSQL("DROP TABLE `transactions`")
+                db.execSQL("DROP TABLE `category_budgets`")
+                db.execSQL("DROP TABLE `categories`")
+
+                // 5. Recreate categories first (parent)
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `categories` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `iconName` TEXT NOT NULL,
+                        `colorHex` TEXT NOT NULL,
+                        `customKeywords` TEXT NOT NULL DEFAULT '',
+                        `type` TEXT NOT NULL DEFAULT 'EXPENSE',
+                        `isHidden` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`id`)
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    INSERT INTO `categories` (`id`, `name`, `iconName`, `colorHex`, `customKeywords`, `type`, `isHidden`)
+                    SELECT `id`, `name`, `iconName`, `colorHex`, `customKeywords`, `type`, `isHidden` FROM `categories_tmp`
+                """.trimIndent())
+                db.execSQL("DROP TABLE `categories_tmp`")
+
+                // 6. Recreate transactions with exact FK & indices
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `transactions` (
+                        `id` TEXT NOT NULL,
+                        `amount` REAL NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `categoryId` TEXT,
+                        `date` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `isRecurring` INTEGER NOT NULL,
+                        `recurringType` TEXT,
+                        `recurringDayOfMonth` INTEGER,
+                        `parentRecurringId` TEXT,
+                        `lastGeneratedDate` INTEGER,
+                        `type` TEXT NOT NULL DEFAULT 'EXPENSE',
+                        `accountId` TEXT,
+                        `transferId` TEXT,
+                        `isAdjustment` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    INSERT INTO `transactions` (
+                        `id`, `amount`, `description`, `categoryId`, `date`, `createdAt`,
+                        `isRecurring`, `recurringType`, `recurringDayOfMonth`, `parentRecurringId`,
+                        `lastGeneratedDate`, `type`, `accountId`, `transferId`, `isAdjustment`
+                    )
+                    SELECT
+                        `id`, `amount`, `description`, `categoryId`, `date`, `createdAt`,
+                        `isRecurring`, `recurringType`, `recurringDayOfMonth`, `parentRecurringId`,
+                        `lastGeneratedDate`, `type`, `accountId`, `transferId`, `isAdjustment`
+                    FROM `transactions_tmp`
+                """.trimIndent())
+                db.execSQL("DROP TABLE `transactions_tmp`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_categoryId` ON `transactions` (`categoryId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_accountId` ON `transactions` (`accountId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_transferId` ON `transactions` (`transferId`)")
+
+                // 7. Recreate category_budgets with exact FK
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `category_budgets` (
+                        `categoryId` TEXT NOT NULL,
+                        `amount` REAL NOT NULL,
+                        `alertPercentage` REAL NOT NULL DEFAULT 0.9,
+                        `lastWarningMonth` TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY(`categoryId`),
+                        FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    INSERT OR REPLACE INTO `category_budgets` (`categoryId`, `amount`, `alertPercentage`, `lastWarningMonth`)
+                    SELECT `categoryId`, `amount`, `alertPercentage`, `lastWarningMonth` FROM `category_budgets_tmp`
+                """.trimIndent())
+                db.execSQL("DROP TABLE `category_budgets_tmp`")
+
+                // 8. Recreate budget_settings with single global row id = 'default'
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `budget_settings_new` (
+                        `id` TEXT NOT NULL,
+                        `monthlyBudget` REAL NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    INSERT INTO `budget_settings_new` (`id`, `monthlyBudget`)
+                    SELECT 'default', `monthlyBudget` FROM `budget_settings` ORDER BY `profileId` ASC LIMIT 1
+                """.trimIndent())
+                db.execSQL("DROP TABLE `budget_settings`")
+                db.execSQL("ALTER TABLE `budget_settings_new` RENAME TO `budget_settings`")
+
+                // 9. Drop profiles table
+                db.execSQL("DROP TABLE IF EXISTS `profiles`")
+            }
+        }
+
+        val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                fun hasTable(tableName: String): Boolean {
+                    db.query(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+                        arrayOf(tableName)
+                    ).use { return it.moveToFirst() }
+                }
+
+                fun hasColumn(tableName: String, columnName: String): Boolean {
+                    db.query("PRAGMA table_info(`$tableName`)").use { cursor ->
+                        val nameIdx = cursor.getColumnIndex("name")
+                        while (cursor.moveToNext()) {
+                            if (nameIdx >= 0 && cursor.getString(nameIdx) == columnName) return true
+                        }
+                        return false
+                    }
+                }
+
+                // If coming from v17 -> new v18 (already migrated), nothing left to do.
+                val needsCleanup = hasTable("profiles") || hasColumn("transactions", "profileId") ||
+                    hasColumn("accounts", "profileId") || hasColumn("account_groups", "profileId") ||
+                    hasColumn("transfers", "profileId") || hasColumn("categories", "profileId") ||
+                    hasColumn("budget_settings", "profileId") || hasColumn("category_budgets", "profileId")
+                if (!needsCleanup) return
+
+                val now = System.currentTimeMillis()
+
+                // 1. Account Groups -> Accounts -> Transfers (stage child tables without FK first)
+                if (hasColumn("account_groups", "profileId") || hasColumn("accounts", "profileId") || hasColumn("transfers", "profileId")) {
+                    db.execSQL("CREATE TABLE `account_groups_tmp` AS SELECT `id`, `name`, `sortOrder`, `createdAt`, `updatedAt` FROM `account_groups`")
+                    db.execSQL("""
+                        CREATE TABLE `accounts_tmp` AS SELECT
+                            `id`, `name`, `currency`, `initialBalance`, `iconName`, `colorHex`,
+                            `groupId`, `sortOrder`, `excludeFromAllAccounts`, `kind`, `createdAt`, `updatedAt`
+                        FROM `accounts`
+                    """.trimIndent())
+                    db.execSQL("CREATE TABLE `transfers_tmp` AS SELECT `id`, `fromAccountId`, `toAccountId`, `date`, `note`, `createdAt`, `updatedAt` FROM `transfers`")
+
+                    db.execSQL("DROP TABLE `transfers`")
+                    db.execSQL("DROP TABLE `accounts`")
+                    db.execSQL("DROP TABLE `account_groups`")
+
+                    db.execSQL("""
+                        CREATE TABLE IF NOT EXISTS `account_groups` (
+                            `id` TEXT NOT NULL,
+                            `name` TEXT NOT NULL,
+                            `sortOrder` INTEGER NOT NULL DEFAULT 0,
+                            `createdAt` INTEGER NOT NULL,
+                            `updatedAt` INTEGER NOT NULL,
+                            PRIMARY KEY(`id`)
+                        )
+                    """.trimIndent())
+                    db.execSQL("INSERT INTO `account_groups` (`id`, `name`, `sortOrder`, `createdAt`, `updatedAt`) SELECT `id`, `name`, `sortOrder`, `createdAt`, `updatedAt` FROM `account_groups_tmp`")
+                    db.execSQL("DROP TABLE `account_groups_tmp`")
+
+                    db.execSQL("""
+                        CREATE TABLE IF NOT EXISTS `accounts` (
+                            `id` TEXT NOT NULL,
+                            `name` TEXT NOT NULL,
+                            `currency` TEXT NOT NULL DEFAULT 'IDR',
+                            `initialBalance` REAL NOT NULL DEFAULT 0.0,
+                            `iconName` TEXT NOT NULL DEFAULT 'account_balance_wallet',
+                            `colorHex` TEXT NOT NULL DEFAULT '#1565C0',
+                            `groupId` TEXT,
+                            `sortOrder` INTEGER NOT NULL DEFAULT 0,
+                            `excludeFromAllAccounts` INTEGER NOT NULL DEFAULT 0,
+                            `kind` TEXT NOT NULL DEFAULT 'REGULAR',
+                            `createdAt` INTEGER NOT NULL,
+                            `updatedAt` INTEGER NOT NULL,
+                            PRIMARY KEY(`id`),
+                            FOREIGN KEY(`groupId`) REFERENCES `account_groups`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL
+                        )
+                    """.trimIndent())
+                    db.execSQL("INSERT INTO `accounts` (`id`, `name`, `currency`, `initialBalance`, `iconName`, `colorHex`, `groupId`, `sortOrder`, `excludeFromAllAccounts`, `kind`, `createdAt`, `updatedAt`) SELECT `id`, `name`, `currency`, `initialBalance`, `iconName`, `colorHex`, `groupId`, `sortOrder`, `excludeFromAllAccounts`, `kind`, `createdAt`, `updatedAt` FROM `accounts_tmp`")
+                    db.execSQL("DROP TABLE `accounts_tmp`")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_accounts_groupId` ON `accounts` (`groupId`)")
+
+                    db.execSQL("""
+                        CREATE TABLE IF NOT EXISTS `transfers` (
+                            `id` TEXT NOT NULL,
+                            `fromAccountId` TEXT NOT NULL,
+                            `toAccountId` TEXT NOT NULL,
+                            `date` INTEGER NOT NULL,
+                            `note` TEXT NOT NULL DEFAULT '',
+                            `createdAt` INTEGER NOT NULL,
+                            `updatedAt` INTEGER NOT NULL,
+                            PRIMARY KEY(`id`),
+                            FOREIGN KEY(`fromAccountId`) REFERENCES `accounts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                            FOREIGN KEY(`toAccountId`) REFERENCES `accounts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                        )
+                    """.trimIndent())
+                    db.execSQL("INSERT INTO `transfers` (`id`, `fromAccountId`, `toAccountId`, `date`, `note`, `createdAt`, `updatedAt`) SELECT `id`, `fromAccountId`, `toAccountId`, `date`, `note`, `createdAt`, `updatedAt` FROM `transfers_tmp`")
+                    db.execSQL("DROP TABLE `transfers_tmp`")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_transfers_fromAccountId` ON `transfers` (`fromAccountId`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_transfers_toAccountId` ON `transfers` (`toAccountId`)")
+                }
+
+                // 2. Categories -> Transactions & Category Budgets (stage child tables without FK first)
+                if (hasColumn("categories", "profileId") || hasColumn("transactions", "profileId") || hasColumn("category_budgets", "profileId")) {
+                    db.execSQL("""
+                        CREATE TABLE `transactions_tmp` AS SELECT
+                            `id`, `amount`, `description`, `categoryId`, `date`, `createdAt`,
+                            `isRecurring`, `recurringType`, `recurringDayOfMonth`, `parentRecurringId`,
+                            `lastGeneratedDate`, `type`, `accountId`, `transferId`, `isAdjustment`
+                        FROM `transactions`
+                    """.trimIndent())
+                    db.execSQL("CREATE TABLE `category_budgets_tmp` AS SELECT `categoryId`, `amount`, `alertPercentage`, `lastWarningMonth` FROM `category_budgets`")
+                    db.execSQL("CREATE TABLE `categories_tmp` AS SELECT `id`, `name`, `iconName`, `colorHex`, `customKeywords`, `type`, `isHidden` FROM `categories`")
+
+                    db.execSQL("DROP TABLE `transactions`")
+                    db.execSQL("DROP TABLE `category_budgets`")
+                    db.execSQL("DROP TABLE `categories`")
+
+                    db.execSQL("""
+                        CREATE TABLE IF NOT EXISTS `categories` (
+                            `id` TEXT NOT NULL,
+                            `name` TEXT NOT NULL,
+                            `iconName` TEXT NOT NULL,
+                            `colorHex` TEXT NOT NULL,
+                            `customKeywords` TEXT NOT NULL DEFAULT '',
+                            `type` TEXT NOT NULL DEFAULT 'EXPENSE',
+                            `isHidden` INTEGER NOT NULL DEFAULT 0,
+                            PRIMARY KEY(`id`)
+                        )
+                    """.trimIndent())
+                    db.execSQL("INSERT INTO `categories` (`id`, `name`, `iconName`, `colorHex`, `customKeywords`, `type`, `isHidden`) SELECT `id`, `name`, `iconName`, `colorHex`, `customKeywords`, `type`, `isHidden` FROM `categories_tmp`")
+                    db.execSQL("DROP TABLE `categories_tmp`")
+
+                    db.execSQL("""
+                        CREATE TABLE IF NOT EXISTS `transactions` (
+                            `id` TEXT NOT NULL,
+                            `amount` REAL NOT NULL,
+                            `description` TEXT NOT NULL,
+                            `categoryId` TEXT,
+                            `date` INTEGER NOT NULL,
+                            `createdAt` INTEGER NOT NULL,
+                            `isRecurring` INTEGER NOT NULL,
+                            `recurringType` TEXT,
+                            `recurringDayOfMonth` INTEGER,
+                            `parentRecurringId` TEXT,
+                            `lastGeneratedDate` INTEGER,
+                            `type` TEXT NOT NULL DEFAULT 'EXPENSE',
+                            `accountId` TEXT,
+                            `transferId` TEXT,
+                            `isAdjustment` INTEGER NOT NULL DEFAULT 0,
+                            PRIMARY KEY(`id`),
+                            FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL
+                        )
+                    """.trimIndent())
+                    db.execSQL("INSERT INTO `transactions` (`id`, `amount`, `description`, `categoryId`, `date`, `createdAt`, `isRecurring`, `recurringType`, `recurringDayOfMonth`, `parentRecurringId`, `lastGeneratedDate`, `type`, `accountId`, `transferId`, `isAdjustment`) SELECT `id`, `amount`, `description`, `categoryId`, `date`, `createdAt`, `isRecurring`, `recurringType`, `recurringDayOfMonth`, `parentRecurringId`, `lastGeneratedDate`, `type`, `accountId`, `transferId`, `isAdjustment` FROM `transactions_tmp`")
+                    db.execSQL("DROP TABLE `transactions_tmp`")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_categoryId` ON `transactions` (`categoryId`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_accountId` ON `transactions` (`accountId`)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_transferId` ON `transactions` (`transferId`)")
+
+                    db.execSQL("""
+                        CREATE TABLE IF NOT EXISTS `category_budgets` (
+                            `categoryId` TEXT NOT NULL,
+                            `amount` REAL NOT NULL,
+                            `alertPercentage` REAL NOT NULL DEFAULT 0.9,
+                            `lastWarningMonth` TEXT NOT NULL DEFAULT '',
+                            PRIMARY KEY(`categoryId`),
+                            FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                        )
+                    """.trimIndent())
+                    db.execSQL("INSERT OR REPLACE INTO `category_budgets` (`categoryId`, `amount`, `alertPercentage`, `lastWarningMonth`) SELECT `categoryId`, `amount`, `alertPercentage`, `lastWarningMonth` FROM `category_budgets_tmp`")
+                    db.execSQL("DROP TABLE `category_budgets_tmp`")
+                }
+
+                // 3. Budget Settings -> single global row id = 'default'
+                if (hasColumn("budget_settings", "profileId")) {
+                    db.execSQL("""
+                        CREATE TABLE IF NOT EXISTS `budget_settings_new` (
+                            `id` TEXT NOT NULL,
+                            `monthlyBudget` REAL NOT NULL,
+                            PRIMARY KEY(`id`)
+                        )
+                    """.trimIndent())
+                    db.execSQL("""
+                        INSERT INTO `budget_settings_new` (`id`, `monthlyBudget`)
+                        SELECT 'default', `monthlyBudget` FROM `budget_settings` ORDER BY `profileId` ASC LIMIT 1
+                    """.trimIndent())
+                    db.execSQL("DROP TABLE `budget_settings`")
+                    db.execSQL("ALTER TABLE `budget_settings_new` RENAME TO `budget_settings`")
+                }
+
+                // 4. Ensure at least one default account exists & drop profiles table
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `accounts`
+                    (`id`, `name`, `currency`, `initialBalance`, `iconName`, `colorHex`, `groupId`, `sortOrder`, `excludeFromAllAccounts`, `kind`, `createdAt`, `updatedAt`)
+                    VALUES ('default_cash_1', 'Tunai', 'IDR', 0.0, 'payments', '#2E7D32', NULL, 0, 0, 'REGULAR', ?, ?)
+                    """.trimIndent(),
+                    arrayOf(now, now)
+                )
+                db.execSQL("DROP TABLE IF EXISTS `profiles`")
             }
         }
 

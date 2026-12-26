@@ -32,9 +32,11 @@ object CategoryIconMapper {
             "receipt_long", "receipt" -> Icons.Default.Receipt
             "payments" -> Icons.Default.Payments
             "account_balance" -> Icons.Default.AccountBalance
-            "account_balance_wallet" -> Icons.Default.AccountBalanceWallet
+            "account_balance_wallet", "wallet" -> Icons.Default.AccountBalanceWallet
             "credit_card" -> Icons.Default.CreditCard
             "savings" -> Icons.Default.Savings
+            "trending_up" -> Icons.Default.TrendingUp
+            "person" -> Icons.Default.Person
             "monetization_on" -> Icons.Default.MonetizationOn
             "price_check" -> Icons.Default.PriceCheck
             "atm" -> Icons.Default.Atm

@@ -1,25 +1,20 @@
 package com.trackit.app.util
 
-import com.trackit.app.data.local.entity.TransactionEntity
-import com.trackit.app.data.local.entity.CategoryEntity
-import com.trackit.app.data.local.entity.ProfileEntity
+import android.util.Log
+import com.trackit.app.data.local.entity.AccountEntity
+import com.trackit.app.data.local.entity.AccountGroupEntity
+import com.trackit.app.data.local.entity.AccountKind
 import com.trackit.app.data.local.entity.BudgetSettingEntity
 import com.trackit.app.data.local.entity.CategoryBudgetEntity
+import com.trackit.app.data.local.entity.CategoryEntity
+import com.trackit.app.data.local.entity.TransactionEntity
+import com.trackit.app.data.local.entity.TransferEntity
 import org.json.JSONObject
 
 /**
  * Converts Kotlin data entities to Firestore REST API JSON format and vice versa.
- *
- * Firestore REST API requires all field values to be typed, e.g.:
- *   "amount": { "doubleValue": 100.0 }
- *   "name":   { "stringValue": "test" }
- *   "id":     { "integerValue": "123" }
- *   "flag":   { "booleanValue": true }
- *   "nullField": { "nullValue": null }
  */
 object FirestoreMapper {
-
-    // â”€â”€ Shared helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     private fun JSONObject.putStr(key: String, value: String?) {
         val v = JSONObject()
@@ -55,10 +50,16 @@ object FirestoreMapper {
         val f = getJSONObject(key)
         return if (f.has("integerValue")) f.getString("integerValue").toIntOrNull() ?: 0 else 0
     }
+    private const val TAG = "FirestoreMapper"
+
     private fun JSONObject.dblOrZero(key: String): Double {
         if (!has(key)) return 0.0
         val f = getJSONObject(key)
-        return if (f.has("doubleValue")) f.getDouble("doubleValue") else 0.0
+        return when {
+            f.has("doubleValue") -> f.getDouble("doubleValue")
+            f.has("integerValue") -> f.getString("integerValue").toDoubleOrNull() ?: 0.0
+            else -> 0.0
+        }
     }
     private fun JSONObject.boolOrFalse(key: String): Boolean {
         if (!has(key)) return false
@@ -83,7 +84,9 @@ object FirestoreMapper {
         putStr("parentRecurringId", parentRecurringId)
         putLng("lastGeneratedDate", lastGeneratedDate)
         putStr("type", type)
-        putLng("profileId", profileId)
+        putStr("accountId", accountId)
+        putStr("transferId", transferId)
+        putBool("isAdjustment", isAdjustment)
     }
 
     fun JSONObject.toTransactionEntity(): TransactionEntity? {
@@ -102,9 +105,14 @@ object FirestoreMapper {
                 parentRecurringId = f.strOrNull("parentRecurringId"),
                 lastGeneratedDate = f.longOrNull("lastGeneratedDate"),
                 type = f.strOrNull("type") ?: "EXPENSE",
-                profileId = f.longOrNull("profileId") ?: 1L
+                accountId = f.strOrNull("accountId"),
+                transferId = f.strOrNull("transferId"),
+                isAdjustment = f.boolOrFalse("isAdjustment")
             )
-        } catch (e: Exception) { null }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse Firestore document: ${e.message}")
+            null
+        }
     }
 
     // ======================= CATEGORY =======================
@@ -117,7 +125,6 @@ object FirestoreMapper {
         putStr("customKeywords", customKeywords)
         putStr("type", type)
         putBool("isHidden", isHidden)
-        putLng("profileId", profileId)
     }
 
     fun JSONObject.toCategoryEntity(): CategoryEntity? {
@@ -130,43 +137,18 @@ object FirestoreMapper {
                 colorHex = f.strOrNull("colorHex") ?: "#1565C0",
                 customKeywords = f.strOrNull("customKeywords") ?: "",
                 type = f.strOrNull("type") ?: "EXPENSE",
-                isHidden = f.boolOrFalse("isHidden"),
-                profileId = f.longOrNull("profileId") ?: 1L
+                isHidden = f.boolOrFalse("isHidden")
             )
-        } catch (e: Exception) { null }
-    }
-
-    // ======================= PROFILE =======================
-
-    fun ProfileEntity.toFirestoreJson(): String = fields {
-        putLng("id", id)
-        putStr("name", name)
-        putStr("iconName", iconName)
-        putStr("colorHex", colorHex)
-        putLng("createdAt", createdAt)
-        putStr("mode", mode)
-    }
-
-    fun JSONObject.toProfileEntity(): ProfileEntity? {
-        return try {
-            val f = getJSONObject("fields")
-            val mode = f.strOrNull("mode") ?: "EXPENSE"
-            if (mode == "WEDDING") return null
-            ProfileEntity(
-                id = f.longOrNull("id") ?: 0L,
-                name = f.strOrNull("name") ?: return null,
-                iconName = f.strOrNull("iconName") ?: "person",
-                colorHex = f.strOrNull("colorHex") ?: "#1565C0",
-                createdAt = f.longOrNull("createdAt") ?: System.currentTimeMillis(),
-                mode = mode
-            )
-        } catch (e: Exception) { null }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse Firestore document: ${e.message}")
+            null
+        }
     }
 
     // ======================= BUDGET SETTING =======================
 
     fun BudgetSettingEntity.toFirestoreJson(): String = fields {
-        putLng("profileId", profileId)
+        putStr("id", id)
         putDbl("monthlyBudget", monthlyBudget)
     }
 
@@ -174,10 +156,13 @@ object FirestoreMapper {
         return try {
             val f = getJSONObject("fields")
             BudgetSettingEntity(
-                profileId = f.longOrNull("profileId") ?: return null,
+                id = BudgetSettingEntity.DEFAULT_ID,
                 monthlyBudget = f.dblOrZero("monthlyBudget")
             )
-        } catch (e: Exception) { null }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse Firestore document: ${e.message}")
+            null
+        }
     }
 
     // ======================= CATEGORY BUDGET =======================
@@ -187,7 +172,6 @@ object FirestoreMapper {
         putDbl("amount", amount)
         putDbl("alertPercentage", alertPercentage.toDouble())
         putStr("lastWarningMonth", lastWarningMonth)
-        putLng("profileId", profileId)
     }
 
     fun JSONObject.toCategoryBudgetEntity(): CategoryBudgetEntity? {
@@ -197,10 +181,107 @@ object FirestoreMapper {
                 categoryId = f.strOrNull("categoryId") ?: return null,
                 amount = f.dblOrZero("amount"),
                 alertPercentage = f.dblOrZero("alertPercentage").toFloat().coerceIn(0f, 1f),
-                lastWarningMonth = f.strOrNull("lastWarningMonth") ?: "",
-                profileId = f.longOrNull("profileId") ?: 1L
+                lastWarningMonth = f.strOrNull("lastWarningMonth") ?: ""
             )
-        } catch (e: Exception) { null }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse Firestore document: ${e.message}")
+            null
+        }
+    }
+
+    // ======================= ACCOUNT GROUP =======================
+
+    fun AccountGroupEntity.toFirestoreJson(): String = fields {
+        putStr("id", id)
+        putStr("name", name)
+        putInt("sortOrder", sortOrder)
+        putLng("createdAt", createdAt)
+        putLng("updatedAt", updatedAt)
+    }
+
+    fun JSONObject.toAccountGroupEntity(): AccountGroupEntity? {
+        return try {
+            val f = getJSONObject("fields")
+            AccountGroupEntity(
+                id = f.strOrNull("id") ?: return null,
+                name = f.strOrNull("name") ?: return null,
+                sortOrder = f.intOrZero("sortOrder"),
+                createdAt = f.longOrNull("createdAt") ?: System.currentTimeMillis(),
+                updatedAt = f.longOrNull("updatedAt") ?: System.currentTimeMillis()
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse Firestore document: ${e.message}")
+            null
+        }
+    }
+
+    // ======================= ACCOUNT =======================
+
+    fun AccountEntity.toFirestoreJson(): String = fields {
+        putStr("id", id)
+        putStr("name", name)
+        putStr("currency", currency)
+        putDbl("initialBalance", initialBalance)
+        putStr("iconName", iconName)
+        putStr("colorHex", colorHex)
+        putStr("groupId", groupId)
+        putInt("sortOrder", sortOrder)
+        putBool("excludeFromAllAccounts", excludeFromAllAccounts)
+        putStr("kind", kind)
+        putLng("createdAt", createdAt)
+        putLng("updatedAt", updatedAt)
+    }
+
+    fun JSONObject.toAccountEntity(): AccountEntity? {
+        return try {
+            val f = getJSONObject("fields")
+            AccountEntity(
+                id = f.strOrNull("id") ?: return null,
+                name = f.strOrNull("name") ?: return null,
+                currency = f.strOrNull("currency") ?: "IDR",
+                initialBalance = f.dblOrZero("initialBalance"),
+                iconName = f.strOrNull("iconName") ?: "account_balance_wallet",
+                colorHex = f.strOrNull("colorHex") ?: "#1565C0",
+                groupId = f.strOrNull("groupId"),
+                sortOrder = f.intOrZero("sortOrder"),
+                excludeFromAllAccounts = f.boolOrFalse("excludeFromAllAccounts"),
+                kind = f.strOrNull("kind") ?: AccountKind.REGULAR,
+                createdAt = f.longOrNull("createdAt") ?: System.currentTimeMillis(),
+                updatedAt = f.longOrNull("updatedAt") ?: System.currentTimeMillis()
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse Firestore document: ${e.message}")
+            null
+        }
+    }
+
+    // ======================= TRANSFER =======================
+
+    fun TransferEntity.toFirestoreJson(): String = fields {
+        putStr("id", id)
+        putStr("fromAccountId", fromAccountId)
+        putStr("toAccountId", toAccountId)
+        putLng("date", date)
+        putStr("note", note)
+        putLng("createdAt", createdAt)
+        putLng("updatedAt", updatedAt)
+    }
+
+    fun JSONObject.toTransferEntity(): TransferEntity? {
+        return try {
+            val f = getJSONObject("fields")
+            TransferEntity(
+                id = f.strOrNull("id") ?: return null,
+                fromAccountId = f.strOrNull("fromAccountId") ?: return null,
+                toAccountId = f.strOrNull("toAccountId") ?: return null,
+                date = f.longOrNull("date") ?: DateUtils.todayMillis(),
+                note = f.strOrNull("note") ?: "",
+                createdAt = f.longOrNull("createdAt") ?: System.currentTimeMillis(),
+                updatedAt = f.longOrNull("updatedAt") ?: System.currentTimeMillis()
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse Firestore document: ${e.message}")
+            null
+        }
     }
 }
-

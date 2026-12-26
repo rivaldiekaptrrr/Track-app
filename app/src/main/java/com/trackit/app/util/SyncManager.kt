@@ -1,49 +1,56 @@
-﻿package com.trackit.app.util
+package com.trackit.app.util
 
 import android.content.Context
 import android.util.Log
+import com.trackit.app.data.local.PreferencesManager
+import com.trackit.app.data.local.TrackItDatabase
+import com.trackit.app.data.local.dao.AccountDao
+import com.trackit.app.data.local.dao.AccountGroupDao
 import com.trackit.app.data.local.dao.BudgetSettingDao
 import com.trackit.app.data.local.dao.CategoryBudgetDao
 import com.trackit.app.data.local.dao.CategoryDao
-import com.trackit.app.data.local.dao.ProfileDao
 import com.trackit.app.data.local.dao.TransactionDao
+import com.trackit.app.data.local.dao.TransferDao
+import com.trackit.app.data.local.entity.AccountEntity
+import com.trackit.app.data.local.entity.AccountGroupEntity
 import com.trackit.app.data.local.entity.BudgetSettingEntity
 import com.trackit.app.data.local.entity.CategoryBudgetEntity
 import com.trackit.app.data.local.entity.CategoryEntity
-import com.trackit.app.data.local.entity.ProfileEntity
 import com.trackit.app.data.local.entity.TransactionEntity
+import com.trackit.app.data.local.entity.TransferEntity
 import com.trackit.app.data.repository.AccessLevel
 import com.trackit.app.data.repository.AuthRepository
+import com.trackit.app.util.FirestoreMapper.toAccountEntity
+import com.trackit.app.util.FirestoreMapper.toAccountGroupEntity
+import com.trackit.app.util.FirestoreMapper.toBudgetSettingEntity
 import com.trackit.app.util.FirestoreMapper.toCategoryBudgetEntity
 import com.trackit.app.util.FirestoreMapper.toCategoryEntity
-import com.trackit.app.util.FirestoreMapper.toBudgetSettingEntity
 import com.trackit.app.util.FirestoreMapper.toFirestoreJson
-import com.trackit.app.util.FirestoreMapper.toProfileEntity
 import com.trackit.app.util.FirestoreMapper.toTransactionEntity
+import com.trackit.app.util.FirestoreMapper.toTransferEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
-import com.trackit.app.data.local.TrackItDatabase
-import com.trackit.app.data.local.PreferencesManager
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withContext
-
 /**
- * Manages synchronization between the local Room database and Firestore.
- * Uses FirestoreRestClient (HTTP/REST) instead of the gRPC-based Firebase SDK
- * to bypass network-level gRPC blocks.
+ * Manages synchronization between the local Room database and Firestore via REST.
+ * Uses clean document IDs without profileId while remaining backward compatible
+ * when reading legacy transaction/budget docs.
  */
 @Singleton
 class SyncManager @Inject constructor(
@@ -53,13 +60,19 @@ class SyncManager @Inject constructor(
     private val restClient: FirestoreRestClient,
     private val transactionDao: TransactionDao,
     private val categoryDao: CategoryDao,
-    private val profileDao: ProfileDao,
     private val budgetSettingDao: BudgetSettingDao,
     private val categoryBudgetDao: CategoryBudgetDao,
+    private val accountGroupDao: AccountGroupDao,
+    private val accountDao: AccountDao,
+    private val transferDao: TransferDao,
     private val authRepository: AuthRepository,
     private val syncPreferences: SyncPreferences
 ) {
-    private val syncScope = CoroutineScope(Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Unhandled sync coroutine error: ${throwable.message}", throwable)
+        _isSyncing.value = false
+    }
+    private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private var syncJob: Job? = null
 
     private val _isSyncing = MutableStateFlow(false)
@@ -69,16 +82,11 @@ class SyncManager @Inject constructor(
         private const val TAG = "SyncManager"
     }
 
-    /**
-     * Clears all local Room database tables on logout.
-     * Prevents user data leak when switching/logging out accounts.
-     */
     suspend fun clearLocalData() {
         withContext(Dispatchers.IO) {
             try {
                 Log.d(TAG, "Clearing local database tables on logout...")
                 database.clearAllTables()
-                preferencesManager.setActiveProfileId(0L)
                 preferencesManager.setAccessLevel(AccessLevel.NONE)
                 Log.d(TAG, "Local database reset successfully.")
             } catch (e: Exception) {
@@ -87,21 +95,8 @@ class SyncManager @Inject constructor(
         }
     }
 
-    /**
-     * Called when app starts or online mode is enabled.
-     * Pulls ALL data from Firestore via REST and merges into local Room DB.
-     * Covers Transactions, Categories, Profiles, and Budget Settings.
-     *
-     * IMPORTANT: _isSyncing is set to true SYNCHRONOUSLY before the coroutine launches
-     * so that any observer (e.g. the nav smart router) immediately sees isSyncing=true
-     * and waits â€” preventing premature "no profiles" redirects before Firestore data lands.
-     */
     fun startSync() {
         if (syncJob?.isActive == true) return
-
-        // Set syncing flag synchronously before the coroutine starts.
-        // This prevents the race window where isSyncing=false while the coroutine
-        // is scheduled but hasn't run yet.
         _isSyncing.value = true
 
         syncJob = syncScope.launch {
@@ -115,34 +110,30 @@ class SyncManager @Inject constructor(
                     return@launch
                 }
 
-                Log.d(TAG, "Starting full parallel pull sync for user ${userId.take(5)}...")
+                Log.d(TAG, "Starting full pull sync for user ${userId.take(5)}...")
                 val startTime = System.currentTimeMillis()
 
-                // Phase 1: Parent / Independent entities in parallel
-                val profilesRestored = coroutineScope {
-                    val deferredProfiles = async { pullProfilesAndUpdateActive(userId) }
+                // Phase 1: Independent parent entities (account_groups -> accounts, categories in parallel)
+                val categoriesRestored = coroutineScope {
                     val deferredCategories = async { pullCategories(userId) }
-
-                    val restored = deferredProfiles.await()
-                    deferredCategories.await()
-                    restored
+                    val deferredAccountsChain = async {
+                        pullAccountGroups(userId)
+                        pullAccounts(userId)
+                    }
+                    val restoredCats = deferredCategories.await()
+                    deferredAccountsChain.await()
+                    restoredCats
                 }
 
-                // If Firestore had no profiles (never pushed), push local defaults now
-                // so the next login can restore them properly.
-                if (!profilesRestored) {
-                    Log.d(TAG, "No profiles in Firestore â€” pushing local defaults for backup.")
-                    val localProfiles = profileDao.getAllProfilesSync()
-                    for (profile in localProfiles) {
-                        restClient.put("users/$userId/profiles/${profile.id}", profile.toFirestoreJson())
-                    }
+                if (!categoriesRestored) {
                     val localCategories = categoryDao.getAllCategoriesSync()
                     for (cat in localCategories) {
                         restClient.put("users/$userId/categories/${cat.id}", cat.toFirestoreJson())
                     }
                 }
 
-                // Phase 2: All Dependent entities in parallel
+                // Phase 2: Transfers first, then dependent entities in parallel
+                pullTransfers(userId)
                 coroutineScope {
                     awaitAll(
                         async { pullTransactions(userId) },
@@ -153,7 +144,11 @@ class SyncManager @Inject constructor(
 
                 val elapsed = System.currentTimeMillis() - startTime
                 syncPreferences.updateLastSyncTime()
-                Log.d(TAG, "Full parallel pull sync complete in ${elapsed}ms.")
+                Log.d(TAG, "Full pull sync complete in ${elapsed}ms.")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Full pull sync failed: ${e.message}", e)
             } finally {
                 _isSyncing.value = false
             }
@@ -164,57 +159,72 @@ class SyncManager @Inject constructor(
         syncJob?.cancel()
     }
 
-    // â”€â”€ Private pull helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ======================= PULL: TRANSACTIONS =======================
 
     private suspend fun pullTransactions(userId: String) {
         val docs = restClient.listDocuments("users/$userId/transactions")
         Log.d(TAG, "Fetched ${docs.size} transactions from Firestore.")
 
-        // Load locally available categoryIds for FK safety check
         val localCategoryIds: Set<String> = try {
             categoryDao.getAllCategoriesSync().map { it.id }.toSet()
+        } catch (e: Exception) {
+            emptySet()
+        }
+        val localAccountIds: Set<String> = try {
+            accountDao.getAllAccountsSync().map { it.id }.toSet()
+        } catch (e: Exception) {
+            emptySet()
+        }
+        val localTransferIds: Set<String> = try {
+            transferDao.getAllTransfersSync().map { it.id }.toSet()
         } catch (e: Exception) {
             emptySet()
         }
 
         for (doc in docs) {
             val remote = doc.toTransactionEntity() ?: continue
-
-            // Defensive: if referenced categoryId doesn't exist locally yet,
-            // set it to null to avoid FOREIGN KEY constraint crash.
-            // Room has onDelete = SET_NULL for this FK anyway.
-            val safeRemote = if (remote.categoryId != null && !localCategoryIds.contains(remote.categoryId)) {
+            // Skip orphaned transfer legs whose parent transfer is missing locally (M-7)
+            if (remote.transferId != null && !localTransferIds.contains(remote.transferId)) {
+                Log.w(TAG, "Skipping orphaned transfer leg ${remote.id.take(6)} (transfer ${remote.transferId.take(6)} missing locally).")
+                continue
+            }
+            var safeRemote = if (remote.categoryId != null && !localCategoryIds.contains(remote.categoryId)) {
                 Log.w(TAG, "Category ${remote.categoryId} not found locally. Setting null for tx ${remote.id.take(6)}.")
                 remote.copy(categoryId = null)
             } else {
                 remote
             }
+            if (safeRemote.accountId != null && !localAccountIds.contains(safeRemote.accountId)) {
+                Log.w(TAG, "Account ${safeRemote.accountId} not found locally. Setting null for tx ${safeRemote.id.take(6)}.")
+                safeRemote = safeRemote.copy(accountId = null)
+            }
 
             try {
-                val existing = transactionDao.getByCreatedAt(safeRemote.createdAt)
+                // Backward-compatible deduplication: match by UUID first, then by createdAt
+                // so legacy `${createdAt}_${profileId}` docs never duplicate locally.
+                val existing = transactionDao.getById(safeRemote.id)
+                    ?: transactionDao.getByCreatedAt(safeRemote.createdAt)
                 if (existing != null) {
                     transactionDao.update(safeRemote.copy(id = existing.id))
                 } else {
                     transactionDao.insert(safeRemote)
                 }
             } catch (e: android.database.sqlite.SQLiteConstraintException) {
-                // FK violation still happened â€” insert without category as fallback
-                Log.e(TAG, "FK constraint for tx ${safeRemote.id.take(6)}, retrying with null categoryId. Error: ${e.message}")
                 try {
                     val fallback = safeRemote.copy(categoryId = null)
-                    val existing = transactionDao.getByCreatedAt(fallback.createdAt)
+                    val existing = transactionDao.getById(fallback.id)
+                        ?: transactionDao.getByCreatedAt(fallback.createdAt)
                     if (existing != null) {
                         transactionDao.update(fallback.copy(id = existing.id))
                     } else {
                         transactionDao.insert(fallback)
                     }
                 } catch (e2: Exception) {
-                    Log.e(TAG, "Skipping transaction ${safeRemote.id.take(6)} after double failure: ${e2.message}")
+                    Log.e(TAG, "Skipping transaction ${safeRemote.id.take(6)}: ${e2.message}")
                 }
             }
         }
     }
-
 
     // ======================= PUSH: TRANSACTIONS =======================
 
@@ -222,21 +232,16 @@ class SyncManager @Inject constructor(
         syncScope.launch {
             val isOnline = syncPreferences.isOnlineMode.first()
             val userId = authRepository.currentUser?.uid
-            Log.d(TAG, "Sync Start: online=$isOnline, uid=${userId?.take(5)}")
-            if (!isOnline) { Log.d(TAG, "Sync Aborted: isOnlineMode is false"); return@launch }
-            if (userId == null) { Log.d(TAG, "Sync Aborted: userId is null"); return@launch }
+            if (!isOnline || userId == null) return@launch
 
-            val docId = "${transaction.createdAt}_${transaction.profileId}"
+            val docId = transaction.id
             val result = withTimeoutOrNull(15_000L) {
                 val syncResult = restClient.put("users/$userId/transactions/$docId", transaction.toFirestoreJson())
                 notifySyncSuccess(syncResult)
                 syncResult
             }
-            when {
-                result == null -> Log.e(TAG, "Sync TIMEOUT for transaction: $docId")
-                result -> Log.d(TAG, "Sync SUCCESS for transaction: $docId")
-                else -> Log.e(TAG, "Sync FAILED for transaction: $docId")
-            }
+            if (result == true) Log.d(TAG, "Sync SUCCESS for transaction: $docId")
+            else Log.e(TAG, "Sync FAILED/TIMEOUT for transaction: $docId")
         }
     }
 
@@ -244,142 +249,99 @@ class SyncManager @Inject constructor(
         syncScope.launch {
             if (!syncPreferences.isOnlineMode.first()) return@launch
             val userId = authRepository.currentUser?.uid ?: return@launch
-            val docId = "${transaction.createdAt}_${transaction.profileId}"
-            val syncResult = restClient.delete("users/$userId/transactions/$docId")
+            val syncResult = restClient.delete("users/$userId/transactions/${transaction.id}")
             notifySyncSuccess(syncResult)
-            syncResult
         }
     }
 
-    // ======================= INITIAL SYNC (PUSH LOCAL â†’ REMOTE) =======================
+    // ======================= INITIAL SYNC =======================
 
-    /**
-     * Called ONLY after a NEW REGISTRATION (not on subsequent logins).
-     * Pushes all local transactions to Firestore for the first time.
-     *
-     * On login from a second device, this must NOT be called to avoid
-     * overwriting cloud data from the first device.
-     *
-     * Uses explicit userId to avoid race condition with AuthRepository state.
-     *
-     * @param userId  The Firebase UID of the authenticated user.
-     * @param isNewRegistration  Set to true only when the account was just created.
-     *                           Pass false for existing-account logins.
-     */
     fun performInitialSync(userId: String, isNewRegistration: Boolean) {
         syncScope.launch {
             if (isNewRegistration) {
                 Log.d(TAG, "Starting initial push for new user ${userId.take(5)}...")
-                // New account: push all local data up to Firestore for the first time.
-                val allProfiles = profileDao.getAllProfilesSync()
-                for (profile in allProfiles) {
-                    val syncResult = restClient.put("users/$userId/profiles/${profile.id}", profile.toFirestoreJson())
-                    notifySyncSuccess(syncResult)
-                    syncResult
+                for (cat in categoryDao.getAllCategoriesSync()) {
+                    notifySyncSuccess(restClient.put("users/$userId/categories/${cat.id}", cat.toFirestoreJson()))
                 }
-                val allCategories = categoryDao.getAllCategoriesSync()
-                for (cat in allCategories) {
-                    val syncResult = restClient.put("users/$userId/categories/${cat.id}", cat.toFirestoreJson())
-                    notifySyncSuccess(syncResult)
-                    syncResult
+                for (group in accountGroupDao.getAllGroupsSync()) {
+                    restClient.put("users/$userId/account_groups/${group.id}", group.toFirestoreJson())
                 }
-                val allTransactions = transactionDao.getAllTransactionsAllProfiles().first()
-                var successCount = 0
-                for (transaction in allTransactions) {
-                    val docId = "${transaction.createdAt}_${transaction.profileId}"
-                    val ok = restClient.put("users/$userId/transactions/$docId", transaction.toFirestoreJson())
-                    if (ok) successCount++
+                for (account in accountDao.getAllAccountsSync()) {
+                    restClient.put("users/$userId/accounts/${account.id}", account.toFirestoreJson())
                 }
-                Log.d(TAG, "Initial push done. $successCount/${allTransactions.size} transactions pushed.")
+                for (transfer in transferDao.getAllTransfersSync()) {
+                    restClient.put("users/$userId/transfers/${transfer.id}", transfer.toFirestoreJson())
+                }
+                val allTransactions = transactionDao.getAllTransactions().first()
+                for (tx in allTransactions) {
+                    restClient.put("users/$userId/transactions/${tx.id}", tx.toFirestoreJson())
+                }
+                budgetSettingDao.getBudgetSettingSync()?.let { setting ->
+                    restClient.put(
+                        "users/$userId/budget_settings/${BudgetSettingEntity.DEFAULT_ID}",
+                        setting.toFirestoreJson()
+                    )
+                }
+                val allCategoryBudgets = categoryBudgetDao.getAllBudgets().first()
+                for (budget in allCategoryBudgets) {
+                    restClient.put(
+                        "users/$userId/category_budgets/${budget.categoryId}",
+                        budget.toFirestoreJson()
+                    )
+                }
             } else {
-                // Existing account login: only push profiles & categories if they're
-                // missing in Firestore (first-ever online login for this user).
-                // This ensures next logout+login can restore them.
-                val remoteProfiles = restClient.listDocuments("users/$userId/profiles")
-                if (remoteProfiles.isEmpty()) {
-                    Log.d(TAG, "Existing account has no Firestore profiles â€” pushing local data as initial backup.")
-                    val allProfiles = profileDao.getAllProfilesSync()
-                    for (profile in allProfiles) {
-                        val syncResult = restClient.put("users/$userId/profiles/${profile.id}", profile.toFirestoreJson())
-                        notifySyncSuccess(syncResult)
-                        syncResult
+                val remoteCategories = restClient.listDocuments("users/$userId/categories")
+                if (remoteCategories.isEmpty()) {
+                    for (cat in categoryDao.getAllCategoriesSync()) {
+                        notifySyncSuccess(restClient.put("users/$userId/categories/${cat.id}", cat.toFirestoreJson()))
                     }
-                    val allCategories = categoryDao.getAllCategoriesSync()
-                    for (cat in allCategories) {
-                        val syncResult = restClient.put("users/$userId/categories/${cat.id}", cat.toFirestoreJson())
-                        notifySyncSuccess(syncResult)
-                        syncResult
+                }
+                val remoteAccounts = restClient.listDocuments("users/$userId/accounts")
+                if (remoteAccounts.isEmpty()) {
+                    for (group in accountGroupDao.getAllGroupsSync()) {
+                        restClient.put("users/$userId/account_groups/${group.id}", group.toFirestoreJson())
                     }
-                    Log.d(TAG, "Initial backup of profiles & categories done.")
-                } else {
-                    Log.d(TAG, "performInitialSync skipped â€” profiles already in Firestore.")
+                    for (account in accountDao.getAllAccountsSync()) {
+                        restClient.put("users/$userId/accounts/${account.id}", account.toFirestoreJson())
+                    }
                 }
             }
         }
-    }
-
-    // ======================= PULL: PROFILES =======================
-
-    /**
-     * Pulls profiles from Firestore. If remote profiles exist, updates activeProfileId
-     * in DataStore to match the first remote profile (fixes mismatch after account switch).
-     * Returns true if at least one profile was restored from Firestore.
-     */
-    private suspend fun pullProfilesAndUpdateActive(userId: String): Boolean {
-        val docs = restClient.listDocuments("users/$userId/profiles")
-        Log.d(TAG, "Fetched ${docs.size} profiles from Firestore.")
-        if (docs.isEmpty()) return false
-
-        for (doc in docs) {
-            val remote = doc.toProfileEntity() ?: continue
-            val existing = profileDao.getProfileById(remote.id)
-            if (existing != null) {
-                profileDao.update(remote)
-            } else {
-                profileDao.insert(remote)
-            }
-        }
-
-        // After restoring profiles, set the activeProfileId to the first remote profile.
-        // This fixes the case where clearLocalData() seeded a new default profile with
-        // a different autoincrement ID, causing transactions to appear empty.
-        val firstRemote = docs.firstOrNull()?.toProfileEntity()
-        if (firstRemote != null) {
-            Log.d(TAG, "Setting activeProfileId to ${firstRemote.id} from Firestore restore.")
-            preferencesManager.setActiveProfileId(firstRemote.id)
-        }
-        return true
     }
 
     // ======================= PULL: CATEGORIES =======================
 
-    private suspend fun pullCategories(userId: String) {
+    private suspend fun pullCategories(userId: String): Boolean {
         val docs = restClient.listDocuments("users/$userId/categories")
         Log.d(TAG, "Fetched ${docs.size} categories from Firestore.")
+        if (docs.isEmpty()) return false
+
         for (doc in docs) {
             val docName = doc.optString("name", "")
             val docId = docName.substringAfterLast("/")
-            
-            // Self-heal: Delete malformed duplicates from Firestore
             if (docId.contains("_")) {
-                Log.d(TAG, "Cleaning up legacy duplicate category doc: $docId")
-                val syncResult = restClient.delete("users/$userId/categories/$docId")
-                notifySyncSuccess(syncResult)
-                syncResult
+                restClient.delete("users/$userId/categories/$docId")
                 continue
             }
-
             val remote = doc.toCategoryEntity() ?: continue
-            
-            // Delete matching local default to preserve the remote UUID
-            val existingByName = categoryDao.getByNameAndProfile(remote.name, remote.profileId)
+            val existingByName = categoryDao.getByName(remote.name)
+            // Insert remote first so FK references remain valid during migration (C-2)
+            categoryDao.insert(remote)
             if (existingByName != null && existingByName.id != remote.id) {
+                transactionDao.updateTransactionsCategory(existingByName.id, remote.id)
+                val oldBudget = categoryBudgetDao.getBudgetByCategorySync(existingByName.id)
+                if (oldBudget != null) {
+                    val existingRemoteBudget = categoryBudgetDao.getBudgetByCategorySync(remote.id)
+                    if (existingRemoteBudget != null) {
+                        categoryBudgetDao.delete(oldBudget)
+                    } else {
+                        categoryBudgetDao.migrateCategoryId(existingByName.id, remote.id)
+                    }
+                }
                 categoryDao.delete(existingByName)
             }
-            
-            // Insert or replace based on the correct UUID
-            categoryDao.insert(remote)
         }
+        return true
     }
 
     // ======================= PULL: BUDGET SETTINGS =======================
@@ -387,10 +349,11 @@ class SyncManager @Inject constructor(
     private suspend fun pullBudgetSettings(userId: String) {
         val docs = restClient.listDocuments("users/$userId/budget_settings")
         Log.d(TAG, "Fetched ${docs.size} budget settings from Firestore.")
-        for (doc in docs) {
-            val remote = doc.toBudgetSettingEntity() ?: continue
-            budgetSettingDao.insert(remote)
-        }
+        // Prefer docId == "default", otherwise fall back to first legacy profile doc
+        val preferred = docs.firstOrNull { it.optString("name").endsWith("/${BudgetSettingEntity.DEFAULT_ID}") }
+            ?: docs.firstOrNull()
+        val remote = preferred?.toBudgetSettingEntity() ?: return
+        budgetSettingDao.insert(remote)
     }
 
     // ======================= PULL: CATEGORY BUDGETS =======================
@@ -401,40 +364,16 @@ class SyncManager @Inject constructor(
         for (doc in docs) {
             val docName = doc.optString("name", "")
             val docId = docName.substringAfterLast("/")
-            
             if (docId.contains("_")) {
-                Log.d(TAG, "Cleaning up legacy duplicate budget doc: $docId")
-                val syncResult = restClient.delete("users/$userId/category_budgets/$docId")
-                notifySyncSuccess(syncResult)
-                syncResult
+                restClient.delete("users/$userId/category_budgets/$docId")
                 continue
             }
-
             val remote = doc.toCategoryBudgetEntity() ?: continue
-            categoryBudgetDao.insert(remote)
-        }
-    }
-
-
-    // ======================= PUSH: PROFILE =======================
-
-    fun pushProfile(profile: ProfileEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.put("users/$userId/profiles/${profile.id}", profile.toFirestoreJson())
-            notifySyncSuccess(syncResult)
-            syncResult
-        }
-    }
-
-    fun deleteProfile(profile: ProfileEntity) {
-        syncScope.launch {
-            if (!syncPreferences.isOnlineMode.first()) return@launch
-            val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.delete("users/$userId/profiles/${profile.id}")
-            notifySyncSuccess(syncResult)
-            syncResult
+            try {
+                categoryBudgetDao.insert(remote)
+            } catch (e: Exception) {
+                Log.w(TAG, "Skipping category budget ${remote.categoryId}: ${e.message}")
+            }
         }
     }
 
@@ -444,10 +383,7 @@ class SyncManager @Inject constructor(
         syncScope.launch {
             if (!syncPreferences.isOnlineMode.first()) return@launch
             val userId = authRepository.currentUser?.uid ?: return@launch
-            val docId = category.id
-            val syncResult = restClient.put("users/$userId/categories/$docId", category.toFirestoreJson())
-            notifySyncSuccess(syncResult)
-            syncResult
+            notifySyncSuccess(restClient.put("users/$userId/categories/${category.id}", category.toFirestoreJson()))
         }
     }
 
@@ -455,10 +391,7 @@ class SyncManager @Inject constructor(
         syncScope.launch {
             if (!syncPreferences.isOnlineMode.first()) return@launch
             val userId = authRepository.currentUser?.uid ?: return@launch
-            val docId = category.id
-            val syncResult = restClient.delete("users/$userId/categories/$docId")
-            notifySyncSuccess(syncResult)
-            syncResult
+            notifySyncSuccess(restClient.delete("users/$userId/categories/${category.id}"))
         }
     }
 
@@ -468,19 +401,20 @@ class SyncManager @Inject constructor(
         syncScope.launch {
             if (!syncPreferences.isOnlineMode.first()) return@launch
             val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.put("users/$userId/budget_settings/${budgetSetting.profileId}", budgetSetting.toFirestoreJson())
-            notifySyncSuccess(syncResult)
-            syncResult
+            notifySyncSuccess(
+                restClient.put(
+                    "users/$userId/budget_settings/${BudgetSettingEntity.DEFAULT_ID}",
+                    budgetSetting.toFirestoreJson()
+                )
+            )
         }
     }
 
-    fun deleteBudgetSetting(profileId: Long) {
+    fun deleteBudgetSetting() {
         syncScope.launch {
             if (!syncPreferences.isOnlineMode.first()) return@launch
             val userId = authRepository.currentUser?.uid ?: return@launch
-            val syncResult = restClient.delete("users/$userId/budget_settings/$profileId")
-            notifySyncSuccess(syncResult)
-            syncResult
+            notifySyncSuccess(restClient.delete("users/$userId/budget_settings/${BudgetSettingEntity.DEFAULT_ID}"))
         }
     }
 
@@ -490,10 +424,7 @@ class SyncManager @Inject constructor(
         syncScope.launch {
             if (!syncPreferences.isOnlineMode.first()) return@launch
             val userId = authRepository.currentUser?.uid ?: return@launch
-            val docId = budget.categoryId
-            val syncResult = restClient.put("users/$userId/category_budgets/$docId", budget.toFirestoreJson())
-            notifySyncSuccess(syncResult)
-            syncResult
+            notifySyncSuccess(restClient.put("users/$userId/category_budgets/${budget.categoryId}", budget.toFirestoreJson()))
         }
     }
 
@@ -501,10 +432,116 @@ class SyncManager @Inject constructor(
         syncScope.launch {
             if (!syncPreferences.isOnlineMode.first()) return@launch
             val userId = authRepository.currentUser?.uid ?: return@launch
-            val docId = budget.categoryId
-            val syncResult = restClient.delete("users/$userId/category_budgets/$docId")
-            notifySyncSuccess(syncResult)
-            syncResult
+            notifySyncSuccess(restClient.delete("users/$userId/category_budgets/${budget.categoryId}"))
+        }
+    }
+
+    // ======================= PULL / PUSH: ACCOUNT GROUPS =======================
+
+    private suspend fun pullAccountGroups(userId: String) {
+        val docs = restClient.listDocuments("users/$userId/account_groups")
+        Log.d(TAG, "Fetched ${docs.size} account groups from Firestore.")
+        for (doc in docs) {
+            val remote = doc.toAccountGroupEntity() ?: continue
+            val existing = accountGroupDao.getById(remote.id)
+            if (existing == null || remote.updatedAt >= existing.updatedAt) {
+                accountGroupDao.insert(remote)
+            }
+        }
+    }
+
+    fun pushAccountGroup(group: AccountGroupEntity) {
+        syncScope.launch {
+            if (!syncPreferences.isOnlineMode.first()) return@launch
+            val userId = authRepository.currentUser?.uid ?: return@launch
+            notifySyncSuccess(restClient.put("users/$userId/account_groups/${group.id}", group.toFirestoreJson()))
+        }
+    }
+
+    fun deleteAccountGroup(groupId: String) {
+        syncScope.launch {
+            if (!syncPreferences.isOnlineMode.first()) return@launch
+            val userId = authRepository.currentUser?.uid ?: return@launch
+            notifySyncSuccess(restClient.delete("users/$userId/account_groups/$groupId"))
+        }
+    }
+
+    // ======================= PULL / PUSH: ACCOUNTS =======================
+
+    private suspend fun pullAccounts(userId: String) {
+        val docs = restClient.listDocuments("users/$userId/accounts")
+        Log.d(TAG, "Fetched ${docs.size} accounts from Firestore.")
+        val localGroupIds = try {
+            accountGroupDao.getAllGroupsSync().map { it.id }.toSet()
+        } catch (e: Exception) {
+            emptySet()
+        }
+        for (doc in docs) {
+            val remote = doc.toAccountEntity() ?: continue
+            val safeRemote = if (remote.groupId != null && !localGroupIds.contains(remote.groupId)) {
+                remote.copy(groupId = null)
+            } else {
+                remote
+            }
+            val existing = accountDao.getById(safeRemote.id)
+            if (existing == null || safeRemote.updatedAt >= existing.updatedAt) {
+                accountDao.insert(safeRemote)
+            }
+        }
+    }
+
+    fun pushAccount(account: AccountEntity) {
+        syncScope.launch {
+            if (!syncPreferences.isOnlineMode.first()) return@launch
+            val userId = authRepository.currentUser?.uid ?: return@launch
+            notifySyncSuccess(restClient.put("users/$userId/accounts/${account.id}", account.toFirestoreJson()))
+        }
+    }
+
+    fun deleteAccount(accountId: String) {
+        syncScope.launch {
+            if (!syncPreferences.isOnlineMode.first()) return@launch
+            val userId = authRepository.currentUser?.uid ?: return@launch
+            notifySyncSuccess(restClient.delete("users/$userId/accounts/$accountId"))
+        }
+    }
+
+    // ======================= PULL / PUSH: TRANSFERS =======================
+
+    private suspend fun pullTransfers(userId: String) {
+        val docs = restClient.listDocuments("users/$userId/transfers")
+        Log.d(TAG, "Fetched ${docs.size} transfers from Firestore.")
+        val localAccountIds = try {
+            accountDao.getAllAccountsSync().map { it.id }.toSet()
+        } catch (e: Exception) {
+            emptySet()
+        }
+        for (doc in docs) {
+            val remote = doc.toTransferEntity() ?: continue
+            if (!localAccountIds.contains(remote.fromAccountId) || !localAccountIds.contains(remote.toAccountId)) {
+                Log.w(TAG, "Skipping transfer ${remote.id.take(6)} because linked account missing locally.")
+                continue
+            }
+            val existing = transferDao.getById(remote.id)
+            if (existing == null || remote.updatedAt >= existing.updatedAt) {
+                transferDao.insert(remote)
+            }
+        }
+    }
+
+    fun pushTransfer(transfer: TransferEntity) {
+        syncScope.launch {
+            if (!syncPreferences.isOnlineMode.first()) return@launch
+            val userId = authRepository.currentUser?.uid ?: return@launch
+            notifySyncSuccess(restClient.put("users/$userId/transfers/${transfer.id}", transfer.toFirestoreJson()))
+        }
+    }
+
+    fun deleteTransfer(transferId: String) {
+        syncScope.launch {
+            if (!syncPreferences.isOnlineMode.first()) return@launch
+            val userId = authRepository.currentUser?.uid ?: return@launch
+            notifySyncSuccess(restClient.delete("users/$userId/transfers/$transferId"))
         }
     }
 

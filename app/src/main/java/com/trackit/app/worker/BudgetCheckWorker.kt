@@ -35,15 +35,14 @@ class BudgetCheckWorker @AssistedInject constructor(
 
     override suspend fun doWork(): Result {
         return try {
-            val activeProfileId = preferencesManager.activeProfileId.first()
-            val budgetSetting = budgetRepository.getBudgetSettingSync(activeProfileId)
+            val budgetSetting = budgetRepository.getBudgetSettingSync()
             val budget = budgetSetting?.monthlyBudget ?: return Result.success()
 
             if (budget <= 0) return Result.success()
 
             val startOfMonth = DateUtils.getStartOfMonth()
             val endOfMonth = DateUtils.getEndOfMonth()
-            val totalSpent = transactionRepository.getTotalSpentInMonthSync(startOfMonth, endOfMonth, activeProfileId)
+            val totalSpent = transactionRepository.getTotalSpentInMonthSync(startOfMonth, endOfMonth)
 
             val percentage = totalSpent / budget
 

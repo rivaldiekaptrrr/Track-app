@@ -27,7 +27,7 @@ class RecurringTransactionWorker @AssistedInject constructor(
 
     override suspend fun doWork(): Result {
         return try {
-            val recurringTransactions = transactionRepository.getAllRecurringTransactionsAllProfiles()
+            val recurringTransactions = transactionRepository.getAllRecurringTransactions()
             val today = Calendar.getInstance()
             val todayMillis = DateUtils.todayMillis()
 
@@ -83,7 +83,7 @@ class RecurringTransactionWorker @AssistedInject constructor(
                         parentRecurringId = rootId,
                         lastGeneratedDate = todayMillis,
                         type = template.type, // Preserves EXPENSE or INCOME
-                        profileId = template.profileId
+                        accountId = template.accountId
                     )
                     transactionRepository.insert(newTransaction)
                     transactionRepository.update(template.copy(lastGeneratedDate = todayMillis))

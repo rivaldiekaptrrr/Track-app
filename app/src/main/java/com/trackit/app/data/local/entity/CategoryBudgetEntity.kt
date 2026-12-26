@@ -23,7 +23,5 @@ data class CategoryBudgetEntity(
     @ColumnInfo(defaultValue = "0.9")
     val alertPercentage: Float = 0.9f,
     @ColumnInfo(defaultValue = "''")
-    val lastWarningMonth: String = "", // Format: "YYYY-MM"
-    @ColumnInfo(defaultValue = "1")
-    val profileId: Long = 1
+    val lastWarningMonth: String = "" // Format: "YYYY-MM"
 )

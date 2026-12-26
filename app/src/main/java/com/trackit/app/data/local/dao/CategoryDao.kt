@@ -19,8 +19,8 @@ interface CategoryDao {
     @Delete
     suspend fun delete(category: CategoryEntity)
 
-    @Query("SELECT * FROM categories WHERE profileId = :profileId ORDER BY name ASC")
-    fun getAllCategories(profileId: Long): Flow<List<CategoryEntity>>
+    @Query("SELECT * FROM categories ORDER BY name ASC")
+    fun getAllCategories(): Flow<List<CategoryEntity>>
 
     @Query("SELECT * FROM categories WHERE id = :id")
     suspend fun getById(id: String): CategoryEntity?
@@ -31,12 +31,9 @@ interface CategoryDao {
     @Query("SELECT COUNT(*) FROM categories")
     suspend fun getCount(): Int
 
-    @Query("SELECT COUNT(*) FROM categories WHERE profileId = :profileId")
-    suspend fun getCountForProfile(profileId: Long): Int
+    @Query("SELECT * FROM categories WHERE name = :name LIMIT 1")
+    suspend fun getByName(name: String): CategoryEntity?
 
-    @Query("SELECT * FROM categories WHERE name = :name AND profileId = :profileId LIMIT 1")
-    suspend fun getByNameAndProfile(name: String, profileId: Long): CategoryEntity?
-
-    @Query("SELECT * FROM categories")
+    @Query("SELECT * FROM categories ORDER BY name ASC")
     suspend fun getAllCategoriesSync(): List<CategoryEntity>
 }

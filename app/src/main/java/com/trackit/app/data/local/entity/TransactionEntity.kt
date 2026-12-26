@@ -18,7 +18,11 @@ import androidx.room.PrimaryKey
             onDelete = ForeignKey.SET_NULL
         )
     ],
-    indices = [Index(value = ["categoryId"])]
+    indices = [
+        Index(value = ["categoryId"]),
+        Index(value = ["accountId"]),
+        Index(value = ["transferId"])
+    ]
 )
 data class TransactionEntity(
     @PrimaryKey
@@ -35,6 +39,8 @@ data class TransactionEntity(
     val lastGeneratedDate: Long? = null,
     @ColumnInfo(defaultValue = "EXPENSE")
     val type: String = "EXPENSE", // "EXPENSE" or "INCOME"
-    @ColumnInfo(defaultValue = "1")
-    val profileId: Long = 1
+    val accountId: String? = null,
+    val transferId: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val isAdjustment: Boolean = false
 )

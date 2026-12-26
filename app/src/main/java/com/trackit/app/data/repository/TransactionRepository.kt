@@ -3,81 +3,110 @@ package com.trackit.app.data.repository
 import com.trackit.app.data.local.dao.CategorySpending
 import com.trackit.app.data.local.dao.TransactionDao
 import com.trackit.app.data.local.entity.TransactionEntity
+import com.trackit.app.util.SyncManager
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 import javax.inject.Singleton
-import com.trackit.app.util.SyncManager
 
 @Singleton
 class TransactionRepository @Inject constructor(
     private val transactionDao: TransactionDao,
     private val syncManager: SyncManager
 ) {
-    fun getAllTransactions(profileId: Long): Flow<List<TransactionEntity>> =
-        transactionDao.getAllTransactions(profileId)
+    fun getAllTransactions(): Flow<List<TransactionEntity>> =
+        transactionDao.getAllTransactions()
 
-    fun getRecentTransactions(profileId: Long, limit: Int = 10): Flow<List<TransactionEntity>> =
-        transactionDao.getRecentTransactions(profileId, limit)
+    fun getRecentTransactions(limit: Int = 10): Flow<List<TransactionEntity>> =
+        transactionDao.getRecentTransactions(limit)
 
-    fun getTransactionsByMonth(startOfMonth: Long, endOfMonth: Long, profileId: Long): Flow<List<TransactionEntity>> =
-        transactionDao.getTransactionsByMonth(startOfMonth, endOfMonth, profileId)
+    fun getTransactionsByMonth(startOfMonth: Long, endOfMonth: Long): Flow<List<TransactionEntity>> =
+        transactionDao.getTransactionsByMonth(startOfMonth, endOfMonth)
 
-    fun getTotalSpentInMonth(startOfMonth: Long, endOfMonth: Long, profileId: Long): Flow<Double> =
-        transactionDao.getTotalSpentInMonth(startOfMonth, endOfMonth, profileId)
+    fun getTotalSpentInMonth(
+        startOfMonth: Long,
+        endOfMonth: Long,
+        includeTransfers: Boolean = false,
+        includeAdjustments: Boolean = false,
+        includeDebt: Boolean = false
+    ): Flow<Double> =
+        transactionDao.getTotalSpentInMonth(
+            startOfMonth, endOfMonth, includeTransfers, includeAdjustments, includeDebt
+        )
 
-    fun getTotalIncomeInMonth(startOfMonth: Long, endOfMonth: Long, profileId: Long): Flow<Double> =
-        transactionDao.getTotalIncomeInMonth(startOfMonth, endOfMonth, profileId)
+    fun getTotalIncomeInMonth(
+        startOfMonth: Long,
+        endOfMonth: Long,
+        includeTransfers: Boolean = false,
+        includeAdjustments: Boolean = false,
+        includeDebt: Boolean = false
+    ): Flow<Double> =
+        transactionDao.getTotalIncomeInMonth(
+            startOfMonth, endOfMonth, includeTransfers, includeAdjustments, includeDebt
+        )
 
-    suspend fun getTotalSpentInMonthSync(startOfMonth: Long, endOfMonth: Long, profileId: Long): Double =
-        transactionDao.getTotalSpentInMonthSync(startOfMonth, endOfMonth, profileId)
+    suspend fun getTotalSpentInMonthSync(startOfMonth: Long, endOfMonth: Long): Double =
+        transactionDao.getTotalSpentInMonthSync(startOfMonth, endOfMonth)
 
-    suspend fun getTotalSpentByCategoryInMonthSync(categoryId: String, startOfMonth: Long, endOfMonth: Long, profileId: Long): Double =
-        transactionDao.getTotalSpentByCategoryInMonthSync(categoryId, startOfMonth, endOfMonth, profileId)
+    suspend fun getTotalSpentByCategoryInMonthSync(categoryId: String, startOfMonth: Long, endOfMonth: Long): Double =
+        transactionDao.getTotalSpentByCategoryInMonthSync(categoryId, startOfMonth, endOfMonth)
 
-    fun getSpendingByCategory(startOfMonth: Long, endOfMonth: Long, profileId: Long): Flow<List<CategorySpending>> =
-        transactionDao.getSpendingByCategory(startOfMonth, endOfMonth, profileId)
+    fun getSpendingByCategory(startOfMonth: Long, endOfMonth: Long): Flow<List<CategorySpending>> =
+        transactionDao.getSpendingByCategory(startOfMonth, endOfMonth)
 
-    fun getSpendingByCategoryAndType(startOfMonth: Long, endOfMonth: Long, type: String, profileId: Long): Flow<List<CategorySpending>> =
-        transactionDao.getSpendingByCategoryAndType(startOfMonth, endOfMonth, type, profileId)
+    fun getSpendingByCategoryAndType(
+        startOfMonth: Long,
+        endOfMonth: Long,
+        type: String,
+        includeTransfers: Boolean = false,
+        includeAdjustments: Boolean = false,
+        includeDebt: Boolean = false
+    ): Flow<List<CategorySpending>> =
+        transactionDao.getSpendingByCategoryAndType(
+            startOfMonth, endOfMonth, type, includeTransfers, includeAdjustments, includeDebt
+        )
+
+    fun getTransactionsByAccount(accountId: String): Flow<List<TransactionEntity>> =
+        transactionDao.getTransactionsByAccount(accountId)
 
     fun getTransactionsByCategoryAndMonth(
         categoryId: String?,
         startOfMonth: Long,
         endOfMonth: Long,
-        type: String,
-        profileId: Long
+        type: String
     ): Flow<List<TransactionEntity>> =
-        transactionDao.getTransactionsByCategoryAndMonth(categoryId, startOfMonth, endOfMonth, type, profileId)
+        transactionDao.getTransactionsByCategoryAndMonth(categoryId, startOfMonth, endOfMonth, type)
 
-    suspend fun getTransactionsByDateRange(startDate: Long, endDate: Long, profileId: Long): List<TransactionEntity> =
-        transactionDao.getTransactionsByDateRange(startDate, endDate, profileId)
+    suspend fun getTransactionsByDateRange(startDate: Long, endDate: Long): List<TransactionEntity> =
+        transactionDao.getTransactionsByDateRange(startDate, endDate)
 
-    fun getTransactionsByDateRangeFlow(startDate: Long, endDate: Long, type: String, profileId: Long): Flow<List<TransactionEntity>> =
-        transactionDao.getTransactionsByDateRangeFlow(startDate, endDate, type, profileId)
+    fun getTransactionsByDateRangeFlow(
+        startDate: Long,
+        endDate: Long,
+        type: String,
+        includeTransfers: Boolean = false,
+        includeAdjustments: Boolean = false,
+        includeDebt: Boolean = false
+    ): Flow<List<TransactionEntity>> =
+        transactionDao.getTransactionsByDateRangeFlow(
+            startDate, endDate, type, includeTransfers, includeAdjustments, includeDebt
+        )
 
-    fun searchTransactions(query: String, startDate: Long, endDate: Long, type: String, profileId: Long): Flow<List<TransactionEntity>> =
-        transactionDao.searchTransactions(query, startDate, endDate, type, profileId)
+    fun searchTransactions(query: String, startDate: Long, endDate: Long, type: String): Flow<List<TransactionEntity>> =
+        transactionDao.searchTransactions(query, startDate, endDate, type)
 
-    fun getAllTimeIncome(profileId: Long): Flow<Double> =
-        transactionDao.getAllTimeIncome(profileId)
+    fun getAllTimeIncome(): Flow<Double> =
+        transactionDao.getAllTimeIncome()
 
-    fun getAllTimeExpense(profileId: Long): Flow<Double> =
-        transactionDao.getAllTimeExpense(profileId)
+    fun getAllTimeExpense(): Flow<Double> =
+        transactionDao.getAllTimeExpense()
 
-    suspend fun getRecurringTransactions(profileId: Long): List<TransactionEntity> =
-        transactionDao.getRecurringTransactions(profileId)
-
-    suspend fun getAllRecurringTransactionsAllProfiles(): List<TransactionEntity> =
-        transactionDao.getAllRecurringTransactionsAllProfiles()
+    suspend fun getAllRecurringTransactions(): List<TransactionEntity> =
+        transactionDao.getAllRecurringTransactions()
 
     suspend fun disableRecurringChain(id: String, parentRecurringId: String? = null) {
         transactionDao.disableRecurringChain(id, parentRecurringId)
-        val current = transactionDao.getById(id)
-        if (current != null) syncManager.pushTransaction(current)
-        if (!parentRecurringId.isNullOrBlank()) {
-            val parent = transactionDao.getById(parentRecurringId)
-            if (parent != null) syncManager.pushTransaction(parent)
-        }
+        val affected = transactionDao.getRecurringChain(id, parentRecurringId)
+        affected.forEach { syncManager.pushTransaction(it) }
     }
 
     suspend fun findGeneratedTransactionForDate(parentId: String, startOfDay: Long, endOfDay: Long): TransactionEntity? =
@@ -113,9 +142,17 @@ class TransactionRepository @Inject constructor(
     suspend fun updateTransactionsCategory(oldCategoryId: String, newCategoryId: String) =
         transactionDao.updateTransactionsCategory(oldCategoryId, newCategoryId)
 
+    suspend fun updateTransactionsCategoryAndSync(oldCategoryId: String, newCategoryId: String) {
+        val affected = transactionDao.getByCategoryId(oldCategoryId)
+        transactionDao.updateTransactionsCategory(oldCategoryId, newCategoryId)
+        affected.forEach { tx ->
+            syncManager.pushTransaction(tx.copy(categoryId = newCategoryId))
+        }
+    }
+
     suspend fun countTransactionsByCategory(categoryId: String): Int =
         transactionDao.countTransactionsByCategory(categoryId)
 
-    suspend fun countExpensesForDaySync(startOfDay: Long, endOfDay: Long, profileId: Long): Int =
-        transactionDao.countExpensesForDaySync(startOfDay, endOfDay, profileId)
+    suspend fun countExpensesForDaySync(startOfDay: Long, endOfDay: Long): Int =
+        transactionDao.countExpensesForDaySync(startOfDay, endOfDay)
 }

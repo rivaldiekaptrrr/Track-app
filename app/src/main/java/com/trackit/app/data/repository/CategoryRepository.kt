@@ -12,8 +12,8 @@ class CategoryRepository @Inject constructor(
     private val categoryDao: CategoryDao,
     private val syncManager: SyncManager
 ) {
-    fun getAllCategories(profileId: Long): Flow<List<CategoryEntity>> =
-        categoryDao.getAllCategories(profileId)
+    fun getAllCategories(): Flow<List<CategoryEntity>> =
+        categoryDao.getAllCategories()
 
     suspend fun getById(id: String): CategoryEntity? =
         categoryDao.getById(id)
@@ -47,7 +47,4 @@ class CategoryRepository @Inject constructor(
 
     suspend fun getCount(): Int =
         categoryDao.getCount()
-
-    suspend fun getCountForProfile(profileId: Long): Int =
-        categoryDao.getCountForProfile(profileId)
 }

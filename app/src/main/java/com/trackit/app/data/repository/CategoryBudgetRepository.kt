@@ -12,17 +12,14 @@ class CategoryBudgetRepository @Inject constructor(
     private val categoryBudgetDao: CategoryBudgetDao,
     private val syncManager: SyncManager
 ) {
-    fun getAllBudgets(profileId: Long): Flow<List<CategoryBudgetEntity>> {
-        return categoryBudgetDao.getAllBudgets(profileId)
-    }
+    fun getAllBudgets(): Flow<List<CategoryBudgetEntity>> =
+        categoryBudgetDao.getAllBudgets()
 
-    suspend fun getBudgetByCategorySync(categoryId: String, profileId: Long): CategoryBudgetEntity? {
-        return categoryBudgetDao.getBudgetByCategorySync(categoryId, profileId)
-    }
+    suspend fun getBudgetByCategorySync(categoryId: String): CategoryBudgetEntity? =
+        categoryBudgetDao.getBudgetByCategorySync(categoryId)
 
-    fun getBudgetByCategory(categoryId: String, profileId: Long): Flow<CategoryBudgetEntity?> {
-        return categoryBudgetDao.getBudgetByCategory(categoryId, profileId)
-    }
+    fun getBudgetByCategory(categoryId: String): Flow<CategoryBudgetEntity?> =
+        categoryBudgetDao.getBudgetByCategory(categoryId)
 
     suspend fun saveBudget(budget: CategoryBudgetEntity) {
         categoryBudgetDao.insert(budget)
@@ -34,7 +31,7 @@ class CategoryBudgetRepository @Inject constructor(
         syncManager.deleteCategoryBudget(budget)
     }
 
-    suspend fun updateLastWarningMonth(categoryId: String, profileId: Long, month: String) {
-        categoryBudgetDao.updateLastWarningMonth(categoryId, profileId, month)
+    suspend fun updateLastWarningMonth(categoryId: String, month: String) {
+        categoryBudgetDao.updateLastWarningMonth(categoryId, month)
     }
 }

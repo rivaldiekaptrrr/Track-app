@@ -3,10 +3,13 @@ package com.trackit.app.di
 import android.content.Context
 import androidx.room.Room
 import com.trackit.app.data.local.TrackItDatabase
+import com.trackit.app.data.local.dao.AccountDao
+import com.trackit.app.data.local.dao.AccountGroupDao
 import com.trackit.app.data.local.dao.BudgetSettingDao
 import com.trackit.app.data.local.dao.CategoryDao
 import com.trackit.app.data.local.dao.NfcLocationDao
 import com.trackit.app.data.local.dao.TransactionDao
+import com.trackit.app.data.local.dao.TransferDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -42,7 +45,9 @@ object DatabaseModule {
             TrackItDatabase.MIGRATION_13_14,
             TrackItDatabase.MIGRATION_14_15,
             TrackItDatabase.MIGRATION_15_16,
-            TrackItDatabase.MIGRATION_16_17
+            TrackItDatabase.MIGRATION_16_17,
+            TrackItDatabase.MIGRATION_17_18,
+            TrackItDatabase.MIGRATION_18_19
         )
         .build()
     }
@@ -60,15 +65,23 @@ object DatabaseModule {
         database.budgetSettingDao()
 
     @Provides
-    fun provideProfileDao(database: TrackItDatabase): com.trackit.app.data.local.dao.ProfileDao =
-        database.profileDao()
-
-    @Provides
     fun provideCategoryBudgetDao(database: TrackItDatabase): com.trackit.app.data.local.dao.CategoryBudgetDao =
         database.categoryBudgetDao()
 
     @Provides
     fun provideNfcLocationDao(database: TrackItDatabase): NfcLocationDao =
         database.nfcLocationDao()
+
+    @Provides
+    fun provideAccountGroupDao(database: TrackItDatabase): AccountGroupDao =
+        database.accountGroupDao()
+
+    @Provides
+    fun provideAccountDao(database: TrackItDatabase): AccountDao =
+        database.accountDao()
+
+    @Provides
+    fun provideTransferDao(database: TrackItDatabase): TransferDao =
+        database.transferDao()
 }
 

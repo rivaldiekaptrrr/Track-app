@@ -12,19 +12,20 @@ class BudgetRepository @Inject constructor(
     private val budgetSettingDao: BudgetSettingDao,
     private val syncManager: SyncManager
 ) {
-    fun getBudgetSetting(profileId: Long): Flow<BudgetSettingEntity?> =
-        budgetSettingDao.getBudgetSetting(profileId)
+    fun getBudgetSetting(): Flow<BudgetSettingEntity?> =
+        budgetSettingDao.getBudgetSetting()
 
-    suspend fun getBudgetSettingSync(profileId: Long): BudgetSettingEntity? =
-        budgetSettingDao.getBudgetSettingSync(profileId)
+    suspend fun getBudgetSettingSync(): BudgetSettingEntity? =
+        budgetSettingDao.getBudgetSettingSync()
 
-    suspend fun saveBudget(profileId: Long, budget: Double) {
-        val existing = budgetSettingDao.getBudgetSettingSync(profileId)
+    suspend fun saveBudget(budget: Double) {
+        val setting = BudgetSettingEntity(id = BudgetSettingEntity.DEFAULT_ID, monthlyBudget = budget)
+        val existing = budgetSettingDao.getBudgetSettingSync()
         if (existing != null) {
-            budgetSettingDao.updateBudget(profileId, budget)
+            budgetSettingDao.updateBudget(budget)
         } else {
-            budgetSettingDao.insert(BudgetSettingEntity(profileId = profileId, monthlyBudget = budget))
+            budgetSettingDao.insert(setting)
         }
-        syncManager.pushBudgetSetting(BudgetSettingEntity(profileId = profileId, monthlyBudget = budget))
+        syncManager.pushBudgetSetting(setting)
     }
 }

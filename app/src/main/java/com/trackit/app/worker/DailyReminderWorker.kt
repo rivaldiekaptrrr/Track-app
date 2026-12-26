@@ -40,12 +40,10 @@ class DailyReminderWorker @AssistedInject constructor(
                 return Result.success()
             }
 
-            val profileId = preferencesManager.activeProfileId.first()
-            
             val startOfDay = DateUtils.getStartOfDay()
             val endOfDay = startOfDay + (24 * 60 * 60 * 1000) - 1 // 23:59:59.999
 
-            val expensesCount = transactionRepository.countExpensesForDaySync(startOfDay, endOfDay, profileId)
+            val expensesCount = transactionRepository.countExpensesForDaySync(startOfDay, endOfDay)
 
             if (expensesCount == 0) {
                 showNotification()

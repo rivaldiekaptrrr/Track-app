@@ -26,7 +26,6 @@ class PreferencesManager @Inject constructor(
 ) {
     companion object {
         val TTS_ENABLED = booleanPreferencesKey("tts_enabled")
-        val ACTIVE_PROFILE_ID = androidx.datastore.preferences.core.longPreferencesKey("active_profile_id")
         val PENDING_RESTORE = booleanPreferencesKey("pending_restore")
         val BYPASS_BIOMETRIC_ONCE = booleanPreferencesKey("bypass_biometric_once")
         val DAILY_REMINDER_ENABLED = booleanPreferencesKey("daily_reminder_enabled")
@@ -38,16 +37,14 @@ class PreferencesManager @Inject constructor(
         val HAS_SEEN_WELCOME = booleanPreferencesKey("has_seen_welcome")
         /** Cached access level from Firestore (NONE/EXPENSE/WEDDING/BOTH/ADMIN) */
         val ACCESS_LEVEL = stringPreferencesKey("access_level")
+        val INCLUDE_TRANSFERS_IN_ANALYTICS = booleanPreferencesKey("include_transfers_in_analytics")
+        val INCLUDE_ADJUSTMENTS_IN_ANALYTICS = booleanPreferencesKey("include_adjustments_in_analytics")
+        val INCLUDE_DEBT_IN_ANALYTICS = booleanPreferencesKey("include_debt_in_analytics")
     }
 
     val isTtsEnabled: Flow<Boolean> = context.dataStore.data
         .map { preferences ->
             preferences[TTS_ENABLED] ?: true // Default is true
-        }
-        
-    val activeProfileId: Flow<Long> = context.dataStore.data
-        .map { preferences ->
-            preferences[ACTIVE_PROFILE_ID] ?: 1L // Default to profile ID 1
         }
         
     val pendingRestore: Flow<Boolean> = context.dataStore.data
@@ -99,14 +96,6 @@ class PreferencesManager @Inject constructor(
     suspend fun setTtsEnabled(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[TTS_ENABLED] = enabled
-        }
-    }
-    
-    suspend fun setActiveProfileId(profileId: Long) {
-        context.dataStore.edit { preferences ->
-            if (preferences[ACTIVE_PROFILE_ID] != profileId) {
-                preferences[ACTIVE_PROFILE_ID] = profileId
-            }
         }
     }
     
@@ -174,6 +163,33 @@ class PreferencesManager @Inject constructor(
             if (preferences[ACCESS_LEVEL] != level) {
                 preferences[ACCESS_LEVEL] = level
             }
+        }
+    }
+
+    val includeTransfersInAnalytics: Flow<Boolean> = context.dataStore.data
+        .map { preferences -> preferences[INCLUDE_TRANSFERS_IN_ANALYTICS] ?: false }
+
+    val includeAdjustmentsInAnalytics: Flow<Boolean> = context.dataStore.data
+        .map { preferences -> preferences[INCLUDE_ADJUSTMENTS_IN_ANALYTICS] ?: false }
+
+    val includeDebtInAnalytics: Flow<Boolean> = context.dataStore.data
+        .map { preferences -> preferences[INCLUDE_DEBT_IN_ANALYTICS] ?: false }
+
+    suspend fun setIncludeTransfersInAnalytics(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[INCLUDE_TRANSFERS_IN_ANALYTICS] = enabled
+        }
+    }
+
+    suspend fun setIncludeAdjustmentsInAnalytics(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[INCLUDE_ADJUSTMENTS_IN_ANALYTICS] = enabled
+        }
+    }
+
+    suspend fun setIncludeDebtInAnalytics(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[INCLUDE_DEBT_IN_ANALYTICS] = enabled
         }
     }
 }
