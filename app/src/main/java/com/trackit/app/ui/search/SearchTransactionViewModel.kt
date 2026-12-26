@@ -3,8 +3,11 @@ package com.trackit.app.ui.search
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.trackit.app.data.local.PreferencesManager
+import com.trackit.app.data.repository.AccountRepository
 import com.trackit.app.data.repository.CategoryRepository
 import com.trackit.app.data.repository.TransactionRepository
+import com.trackit.app.data.repository.TransferPresentationHelper
+import com.trackit.app.data.repository.TransferRepository
 import com.trackit.app.ui.dashboard.TransactionWithCategory
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -26,6 +29,8 @@ data class SearchUiState(
 class SearchTransactionViewModel @Inject constructor(
     private val transactionRepository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
+    private val accountRepository: AccountRepository,
+    private val transferRepository: TransferRepository,
     private val preferencesManager: PreferencesManager
 ) : ViewModel() {
 
@@ -36,12 +41,11 @@ class SearchTransactionViewModel @Inject constructor(
     val selectedType: StateFlow<String> = _selectedType.asStateFlow()
 
     val uiState: StateFlow<SearchUiState> = combine(
-        preferencesManager.activeProfileId,
         _query,
         _selectedType
-    ) { profileId, rawQuery, type ->
-        Triple(profileId, rawQuery, type)
-    }.flatMapLatest { (profileId, rawQuery, type) ->
+    ) { rawQuery, type ->
+        Pair(rawQuery, type)
+    }.flatMapLatest { (rawQuery, type) ->
         val trimmedQuery = rawQuery.trim()
         if (trimmedQuery.isEmpty()) {
             flowOf(
@@ -58,18 +62,48 @@ class SearchTransactionViewModel @Inject constructor(
                     query = trimmedQuery,
                     startDate = 0L,
                     endDate = 0L,
-                    type = type,
-                    profileId = profileId
+                    type = type
                 ),
-                categoryRepository.getAllCategories(profileId)
-            ) { txList, categories ->
+                categoryRepository.getAllCategories(),
+                accountRepository.getAllAccounts()
+            ) { txList, categories, accounts ->
                 val catMap = categories.associateBy { it.id }
-                val results = txList.map { tx ->
-                    TransactionWithCategory(tx, tx.categoryId?.let { catMap[it] })
+                val accountMap = accounts.associateBy { it.id }
+                val pairMap = TransferPresentationHelper.mapTransferPairs(txList)
+                val dedupedList = TransferPresentationHelper.dedupeTransferPairs(txList)
+
+                val results = dedupedList.map { tx ->
+                    val tId = tx.transferId
+                    if (!tId.isNullOrBlank()) {
+                        val pair = pairMap[tId]
+                        val fromName = pair?.outgoingLeg?.accountId?.let { accountMap[it]?.name } ?: "Akun"
+                        val toName = pair?.incomingLeg?.accountId?.let { accountMap[it]?.name } ?: "Akun"
+                        val fee = if (pair?.outgoingLeg != null && pair.incomingLeg != null) {
+                            TransferPresentationHelper.calculateTransferFee(
+                                pair.outgoingLeg.amount,
+                                pair.incomingLeg.amount
+                            )
+                        } else 0.0
+                        TransactionWithCategory(
+                            transaction = tx,
+                            category = null,
+                            transferLabel = "$fromName → $toName",
+                            transferFee = fee,
+                            accountName = fromName
+                        )
+                    } else {
+                        TransactionWithCategory(
+                            transaction = tx,
+                            category = tx.categoryId?.let { catMap[it] },
+                            accountName = tx.accountId?.let { accountMap[it]?.name }
+                        )
+                    }
                 }
-                val expenseSum = results.filter { it.transaction.type == "EXPENSE" }
+                val expenseSum = results
+                    .filter { it.transaction.type == "EXPENSE" && it.transaction.transferId == null && !it.transaction.isAdjustment }
                     .sumOf { it.transaction.amount }
-                val incomeSum = results.filter { it.transaction.type == "INCOME" }
+                val incomeSum = results
+                    .filter { it.transaction.type == "INCOME" && it.transaction.transferId == null && !it.transaction.isAdjustment }
                     .sumOf { it.transaction.amount }
 
                 SearchUiState(
@@ -102,7 +136,13 @@ class SearchTransactionViewModel @Inject constructor(
 
     fun deleteTransaction(transactionId: String) {
         viewModelScope.launch {
-            transactionRepository.deleteById(transactionId)
+            val tx = transactionRepository.getById(transactionId)
+            val tId = tx?.transferId
+            if (!tId.isNullOrBlank()) {
+                transferRepository.deleteTransfer(tId)
+            } else {
+                transactionRepository.deleteById(transactionId)
+            }
         }
     }
 }

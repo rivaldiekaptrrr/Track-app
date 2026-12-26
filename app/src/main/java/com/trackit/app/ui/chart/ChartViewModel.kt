@@ -73,19 +73,32 @@ class ChartViewModel @Inject constructor(
 
     private fun loadChartData() {
         viewModelScope.launch {
+            val analyticsFlags = combine(
+                preferencesManager.includeTransfersInAnalytics,
+                preferencesManager.includeAdjustmentsInAnalytics,
+                preferencesManager.includeDebtInAnalytics
+            ) { incTransfers, incAdjustments, incDebt ->
+                Triple(incTransfers, incAdjustments, incDebt)
+            }.distinctUntilChanged()
+
             combine(
-                preferencesManager.activeProfileId,
                 _selectedMonth,
-                _uiState.map { it.selectedTransactionType }.distinctUntilChanged()
-            ) { profileId, monthMillis, type -> Triple(profileId, monthMillis, type) }
-            .flatMapLatest { (profileId, monthMillis, type) ->
+                _uiState.map { it.selectedTransactionType }.distinctUntilChanged(),
+                analyticsFlags
+            ) { monthMillis, type, flags ->
+                Triple(monthMillis, type, flags)
+            }
+            .flatMapLatest { (monthMillis, type, flags) ->
+                val (incTransfers, incAdjustments, incDebt) = flags
                 val cal = Calendar.getInstance().apply { timeInMillis = monthMillis }
                 val startOfMonth = DateUtils.getStartOfMonth(cal)
                 val endOfMonth = DateUtils.getEndOfMonth(cal)
 
                 combine(
-                    transactionRepository.getSpendingByCategoryAndType(startOfMonth, endOfMonth, type, profileId),
-                    categoryRepository.getAllCategories(profileId)
+                    transactionRepository.getSpendingByCategoryAndType(
+                        startOfMonth, endOfMonth, type, incTransfers, incAdjustments, incDebt
+                    ),
+                    categoryRepository.getAllCategories()
                 ) { spending, categories ->
                     val categoryMap = categories.associateBy { it.id }
                     val total = spending.sumOf { it.total }
@@ -133,12 +146,23 @@ class ChartViewModel @Inject constructor(
 
     private fun loadTrendData() {
         viewModelScope.launch {
+            val analyticsFlags = combine(
+                preferencesManager.includeTransfersInAnalytics,
+                preferencesManager.includeAdjustmentsInAnalytics,
+                preferencesManager.includeDebtInAnalytics
+            ) { incTransfers, incAdjustments, incDebt ->
+                Triple(incTransfers, incAdjustments, incDebt)
+            }.distinctUntilChanged()
+
             combine(
-                preferencesManager.activeProfileId,
                 _selectedYear,
-                _uiState.map { it.selectedTransactionType }.distinctUntilChanged()
-            ) { profileId, year, type -> Triple(profileId, year, type) }
-            .flatMapLatest { (profileId, year, type) ->
+                _uiState.map { it.selectedTransactionType }.distinctUntilChanged(),
+                analyticsFlags
+            ) { year, type, flags ->
+                Triple(year, type, flags)
+            }
+            .flatMapLatest { (year, type, flags) ->
+                val (incTransfers, incAdjustments, incDebt) = flags
                 val cal = Calendar.getInstance().apply {
                     set(Calendar.YEAR, year)
                     set(Calendar.MONTH, Calendar.JANUARY)
@@ -156,7 +180,9 @@ class ChartViewModel @Inject constructor(
                 cal.set(Calendar.SECOND, 59)
                 val endOfYear = cal.timeInMillis
 
-                transactionRepository.getTransactionsByDateRangeFlow(startOfYear, endOfYear, type, profileId)
+                transactionRepository.getTransactionsByDateRangeFlow(
+                    startOfYear, endOfYear, type, incTransfers, incAdjustments, incDebt
+                )
             }.collect { transactions ->
                 val trend = MutableList(12) { MonthlyTrendData(it, 0.0) }
                 transactions.forEach { tx ->

@@ -266,22 +266,27 @@ fun AddEditTransactionScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // Type Selection — tersembunyi jika hanya mode pengeluaran
+            // Type Selection — Pengeluaran, Pemasukan, Transfer
             if (!isExpenseOnlyMode) {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     SegmentedButton(
                         selected = formState.type == "EXPENSE",
                         onClick = { viewModel.updateType("EXPENSE") },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
-                    ) { Text("Pengeluaran") }
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3)
+                    ) { Text("Keluar", maxLines = 1) }
                     SegmentedButton(
                         selected = formState.type == "INCOME",
                         onClick = { viewModel.updateType("INCOME") },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
-                    ) { Text("Pemasukan") }
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3)
+                    ) { Text("Masuk", maxLines = 1) }
+                    SegmentedButton(
+                        selected = formState.type == "TRANSFER",
+                        onClick = { viewModel.updateType("TRANSFER") },
+                        shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3)
+                    ) { Text("Transfer", maxLines = 1) }
                 }
-            } else if (!formState.isEditing) {
-                // Mode pengeluaran saja — pastikan transaksi baru bertipe EXPENSE
+            } else if (!formState.isEditing && formState.type != "TRANSFER") {
+                // Mode pengeluaran saja — pastikan transaksi baru biasa bertipe EXPENSE (jangan timpa TRANSFER)
                 LaunchedEffect(Unit) { viewModel.updateType("EXPENSE") }
             }
 
@@ -493,32 +498,194 @@ fun AddEditTransactionScreen(
                 }
             }
 
-            // Category Selection
-            Text(
-                "Kategori",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                modifier = Modifier.heightIn(max = 250.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val filteredCategories = formState.categories.filter { 
-                    it.type == formState.type && (!it.isHidden || it.id == formState.selectedCategoryId)
-                }
-                items(filteredCategories) { category ->
-                    CategoryChip(
-                        category = category,
-                        isSelected = formState.selectedCategoryId == category.id,
-                        onClick = { viewModel.updateCategory(category.id) }
+            // Account Selection (Single Account for EXPENSE/INCOME, From <-> To for TRANSFER)
+            if (formState.type == "TRANSFER") {
+                val fromAccount = formState.accounts.find { it.id == formState.fromAccountId }
+                val toAccount = formState.accounts.find { it.id == formState.toAccountId }
+                var fromExpanded by remember { mutableStateOf(false) }
+                var toExpanded by remember { mutableStateOf(false) }
+
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                     )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Detail Transfer",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            ExposedDropdownMenuBox(
+                                expanded = fromExpanded,
+                                onExpandedChange = { fromExpanded = !fromExpanded },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                OutlinedTextField(
+                                    value = fromAccount?.name ?: "Pilih Akun",
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    label = { Text("Dari Akun") },
+                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(fromExpanded) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().menuAnchor()
+                                )
+                                ExposedDropdownMenu(
+                                    expanded = fromExpanded,
+                                    onDismissRequest = { fromExpanded = false }
+                                ) {
+                                    formState.accounts.forEach { acc ->
+                                        DropdownMenuItem(
+                                            text = { Text(if (acc.kind == "DEBT") "${acc.name} (Hutang)" else acc.name) },
+                                            onClick = {
+                                                viewModel.updateFromAccount(acc.id)
+                                                fromExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            FilledTonalIconButton(onClick = { viewModel.swapTransferAccounts() }) {
+                                Icon(Icons.Default.SwapHoriz, contentDescription = "Tukar Akun")
+                            }
+
+                            ExposedDropdownMenuBox(
+                                expanded = toExpanded,
+                                onExpandedChange = { toExpanded = !toExpanded },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                OutlinedTextField(
+                                    value = toAccount?.name ?: "Pilih Akun",
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    label = { Text("Ke Akun") },
+                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(toExpanded) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().menuAnchor()
+                                )
+                                ExposedDropdownMenu(
+                                    expanded = toExpanded,
+                                    onDismissRequest = { toExpanded = false }
+                                ) {
+                                    formState.accounts.forEach { acc ->
+                                        DropdownMenuItem(
+                                            text = { Text(if (acc.kind == "DEBT") "${acc.name} (Hutang)" else acc.name) },
+                                            onClick = {
+                                                viewModel.updateToAccount(acc.id)
+                                                toExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (fromAccount != null && toAccount != null && (fromAccount.kind == "DEBT" || toAccount.kind == "DEBT")) {
+                            val dir = com.trackit.app.data.repository.TransferPresentationHelper.getDebtTransferDirection(
+                                fromAccount.kind, toAccount.kind
+                            )
+                            val label = when (dir) {
+                                com.trackit.app.data.repository.DebtTransferDirection.THEY_OWE ->
+                                    "Arah hutang: ${toAccount.name} berhutang / piutang bertambah"
+                                com.trackit.app.data.repository.DebtTransferDirection.I_OWE ->
+                                    "Arah hutang: Anda berhutang kepada ${fromAccount.name}"
+                                else -> null
+                            }
+                            if (label != null) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = formState.transferFee,
+                            onValueChange = { viewModel.updateTransferFee(it) },
+                            label = { Text("Biaya Admin (opsional, Rp)") },
+                            leadingIcon = { Icon(Icons.Default.ReceiptLong, contentDescription = null) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            } else {
+                val regularAccounts = formState.accounts.filter { it.kind == "REGULAR" }
+                if (regularAccounts.isNotEmpty()) {
+                    var accountExpanded by remember { mutableStateOf(false) }
+                    val selectedAccName = regularAccounts.find { it.id == formState.selectedAccountId }?.name
+                        ?: regularAccounts.first().name
+                    ExposedDropdownMenuBox(
+                        expanded = accountExpanded,
+                        onExpandedChange = { accountExpanded = !accountExpanded }
+                    ) {
+                        OutlinedTextField(
+                            value = selectedAccName,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Dompet / Akun") },
+                            leadingIcon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = null) },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(accountExpanded) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().menuAnchor()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = accountExpanded,
+                            onDismissRequest = { accountExpanded = false }
+                        ) {
+                            regularAccounts.forEach { acc ->
+                                DropdownMenuItem(
+                                    text = { Text(acc.name) },
+                                    onClick = {
+                                        viewModel.updateSelectedAccount(acc.id)
+                                        accountExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Category Selection
+                Text(
+                    "Kategori",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    modifier = Modifier.heightIn(max = 250.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val filteredCategories = formState.categories.filter { 
+                        it.type == formState.type && (!it.isHidden || it.id == formState.selectedCategoryId)
+                    }
+                    items(filteredCategories) { category ->
+                        CategoryChip(
+                            category = category,
+                            isSelected = formState.selectedCategoryId == category.id,
+                            onClick = { viewModel.updateCategory(category.id) }
+                        )
+                    }
                 }
             }
 
-            // Recurring Transaction Toggle & Management
-            Card(
+            // Recurring Transaction Toggle & Management (hidden for transfers)
+            if (formState.type != "TRANSFER") Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)

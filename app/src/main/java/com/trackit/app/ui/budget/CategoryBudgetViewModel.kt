@@ -49,14 +49,12 @@ class CategoryBudgetViewModel @Inject constructor(
 
     private fun loadData() {
         viewModelScope.launch {
-            preferencesManager.activeProfileId.flatMapLatest { profileId ->
-                combine(
-                    categoryRepository.getAllCategories(profileId),
-                    categoryBudgetRepository.getAllBudgets(profileId)
-                ) { categories, budgets ->
-                    Triple(profileId, categories, budgets)
-                }
-            }.collect { (profileId, categories, budgets) ->
+            combine(
+                categoryRepository.getAllCategories(),
+                categoryBudgetRepository.getAllBudgets()
+            ) { categories, budgets ->
+                Pair(categories, budgets)
+            }.collect { (categories, budgets) ->
                 val startOfMonth = DateUtils.getStartOfMonth()
                 val endOfMonth = DateUtils.getEndOfMonth()
                 val budgetMap = budgets.associateBy { it.categoryId }
@@ -67,7 +65,7 @@ class CategoryBudgetViewModel @Inject constructor(
                         val budget = budgetMap[category.id]
                         val spent = if (budget != null && budget.amount > 0) {
                             transactionRepository.getTotalSpentByCategoryInMonthSync(
-                                category.id, startOfMonth, endOfMonth, profileId
+                                category.id, startOfMonth, endOfMonth
                             )
                         } else 0.0
 
@@ -126,7 +124,6 @@ class CategoryBudgetViewModel @Inject constructor(
 
     fun saveBudget(categoryId: String) {
         viewModelScope.launch {
-            val activeProfileId = preferencesManager.activeProfileId.first()
             val item = _uiState.value.items.find { it.category.id == categoryId } ?: return@launch
             val amount = item.inputAmount.toDoubleOrNull() ?: 0.0
 
@@ -136,8 +133,7 @@ class CategoryBudgetViewModel @Inject constructor(
                 CategoryBudgetEntity(
                     categoryId = categoryId,
                     amount = amount,
-                    alertPercentage = item.inputAlertPct,
-                    profileId = activeProfileId
+                    alertPercentage = item.inputAlertPct
                 )
             )
             _uiState.update { state ->
@@ -153,8 +149,7 @@ class CategoryBudgetViewModel @Inject constructor(
 
     fun deleteBudget(categoryId: String) {
         viewModelScope.launch {
-            val activeProfileId = preferencesManager.activeProfileId.first()
-            val budget = categoryBudgetRepository.getBudgetByCategorySync(categoryId, activeProfileId)
+            val budget = categoryBudgetRepository.getBudgetByCategorySync(categoryId)
             budget?.let { categoryBudgetRepository.deleteBudget(it) }
             _uiState.update { state ->
                 state.copy(

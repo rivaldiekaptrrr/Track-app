@@ -73,55 +73,64 @@ class CategoryDetailViewModel @Inject constructor(
             val startOfMonth = DateUtils.getStartOfMonth(cal)
             val endOfMonth = DateUtils.getEndOfMonth(cal)
 
-            preferencesManager.activeProfileId.flatMapLatest { profileId ->
-                val categoryFlow: Flow<CategoryEntity?> = if (rawCategoryId != null) {
-                    categoryRepository.getCategoryByIdFlow(rawCategoryId)
-                } else {
-                    flowOf<CategoryEntity?>(null)
-                }
+            val categoryFlow: Flow<CategoryEntity?> = if (rawCategoryId != null) {
+                categoryRepository.getCategoryByIdFlow(rawCategoryId)
+            } else {
+                flowOf<CategoryEntity?>(null)
+            }
 
-                val transactionsFlow = transactionRepository.getTransactionsByCategoryAndMonth(
-                    categoryId = rawCategoryId,
+            val transactionsFlow = transactionRepository.getTransactionsByCategoryAndMonth(
+                categoryId = rawCategoryId,
+                startOfMonth = startOfMonth,
+                endOfMonth = endOfMonth,
+                type = transactionType
+            )
+
+            val analyticsFlagsFlow = combine(
+                preferencesManager.includeTransfersInAnalytics,
+                preferencesManager.includeAdjustmentsInAnalytics,
+                preferencesManager.includeDebtInAnalytics
+            ) { incTransfers, incAdjustments, incDebt ->
+                Triple(incTransfers, incAdjustments, incDebt)
+            }
+
+            val spendingByCategoryFlow = analyticsFlagsFlow.flatMapLatest { (incTransfers, incAdjustments, incDebt) ->
+                transactionRepository.getSpendingByCategoryAndType(
                     startOfMonth = startOfMonth,
                     endOfMonth = endOfMonth,
                     type = transactionType,
-                    profileId = profileId
+                    includeTransfers = incTransfers,
+                    includeAdjustments = incAdjustments,
+                    includeDebt = incDebt
                 )
+            }
 
-                val spendingByCategoryFlow = transactionRepository.getSpendingByCategoryAndType(
-                    startOfMonth = startOfMonth,
-                    endOfMonth = endOfMonth,
-                    type = transactionType,
-                    profileId = profileId
-                )
+            combine(categoryFlow, transactionsFlow, spendingByCategoryFlow) { category, txList, allSpending ->
+                val totalCategory = txList.sumOf { it.amount }
+                val totalOverall = allSpending.sumOf { it.total }
+                val monthPct = if (totalOverall > 0) (totalCategory / totalOverall * 100).toFloat() else 0f
 
-                combine(categoryFlow, transactionsFlow, spendingByCategoryFlow) { category, txList, allSpending ->
-                    val totalCategory = txList.sumOf { it.amount }
-                    val totalOverall = allSpending.sumOf { it.total }
-                    val monthPct = if (totalOverall > 0) (totalCategory / totalOverall * 100).toFloat() else 0f
-
-                    val items = txList.map { tx ->
-                        CategoryItemBreakdown(
-                            transaction = tx,
-                            amount = tx.amount,
-                            percentage = if (totalCategory > 0) (tx.amount / totalCategory * 100).toFloat() else 0f
-                        )
-                    }
-
-                    CategoryDetailUiState(
-                        category = category,
-                        categoryName = category?.name ?: "Lainnya",
-                        categoryIcon = category?.iconName ?: "more_horiz",
-                        categoryColor = category?.colorHex ?: "#9E9E9E",
-                        monthMillis = monthMillis,
-                        transactionType = transactionType,
-                        totalCategoryAmount = totalCategory,
-                        totalOverallMonthAmount = totalOverall,
-                        categoryMonthPercentage = monthPct,
-                        items = items,
-                        isLoading = false
+                val items = txList.map { tx ->
+                    CategoryItemBreakdown(
+                        transaction = tx,
+                        amount = tx.amount,
+                        percentage = if (totalCategory > 0) (tx.amount / totalCategory * 100).toFloat() else 0f
                     )
                 }
+
+                CategoryDetailUiState(
+                    category = category,
+                    categoryName = category?.name ?: "Lainnya",
+                    categoryIcon = category?.iconName ?: "more_horiz",
+                    categoryColor = category?.colorHex ?: "#9E9E9E",
+                    monthMillis = monthMillis,
+                    transactionType = transactionType,
+                    totalCategoryAmount = totalCategory,
+                    totalOverallMonthAmount = totalOverall,
+                    categoryMonthPercentage = monthPct,
+                    items = items,
+                    isLoading = false
+                )
             }.collect { state ->
                 _uiState.value = state
             }

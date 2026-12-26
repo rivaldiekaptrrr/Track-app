@@ -4,10 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.trackit.app.data.local.PreferencesManager
 import com.trackit.app.data.local.ThemeMode
-import com.trackit.app.data.local.entity.ProfileEntity
 import com.trackit.app.data.repository.AuthRepository
 import com.trackit.app.data.repository.BudgetRepository
-import com.trackit.app.data.repository.ProfileRepository
 import com.trackit.app.util.SyncPreferences
 import com.trackit.app.util.SyncManager
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -21,7 +19,6 @@ data class SettingsUiState(
     val isTtsEnabled: Boolean = true,
     val savedSuccessfully: Boolean = false,
     val errorMessage: String? = null,
-    val activeProfileId: Long = 1L,
     val isDailyReminderEnabled: Boolean = false,
     val dailyReminderTime: String = "20:00",
     val isExpenseOnlyMode: Boolean = false,
@@ -29,7 +26,10 @@ data class SettingsUiState(
     val isBiometricEnabled: Boolean = false,
     val isOnlineMode: Boolean = false,
     val currentUserEmail: String? = null,
-    val accessLevel: String = com.trackit.app.data.repository.AccessLevel.NONE
+    val accessLevel: String = com.trackit.app.data.repository.AccessLevel.NONE,
+    val includeTransfersInAnalytics: Boolean = false,
+    val includeAdjustmentsInAnalytics: Boolean = false,
+    val includeDebtInAnalytics: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -47,13 +47,44 @@ class SettingsViewModel @Inject constructor(
 
     init {
         loadTtsPreference()
-        loadBudgetForActiveProfile()
+        loadBudget()
         loadDailyReminderPreferences()
         loadExpenseOnlyMode()
         loadThemeMode()
         loadBiometricPreference()
         loadCloudSyncState()
         loadAccessLevel()
+        loadAnalyticsPreferences()
+    }
+
+    private fun loadAnalyticsPreferences() {
+        viewModelScope.launch {
+            preferencesManager.includeTransfersInAnalytics.collect { enabled ->
+                _uiState.update { it.copy(includeTransfersInAnalytics = enabled) }
+            }
+        }
+        viewModelScope.launch {
+            preferencesManager.includeAdjustmentsInAnalytics.collect { enabled ->
+                _uiState.update { it.copy(includeAdjustmentsInAnalytics = enabled) }
+            }
+        }
+        viewModelScope.launch {
+            preferencesManager.includeDebtInAnalytics.collect { enabled ->
+                _uiState.update { it.copy(includeDebtInAnalytics = enabled) }
+            }
+        }
+    }
+
+    fun toggleIncludeTransfers(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setIncludeTransfersInAnalytics(enabled) }
+    }
+
+    fun toggleIncludeAdjustments(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setIncludeAdjustmentsInAnalytics(enabled) }
+    }
+
+    fun toggleIncludeDebt(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setIncludeDebtInAnalytics(enabled) }
     }
 
     private fun loadAccessLevel() {
@@ -93,12 +124,9 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    private fun loadBudgetForActiveProfile() {
+    private fun loadBudget() {
         viewModelScope.launch {
-            preferencesManager.activeProfileId.flatMapLatest { profileId ->
-                _uiState.update { it.copy(activeProfileId = profileId) }
-                budgetRepository.getBudgetSetting(profileId)
-            }.collect { setting ->
+            budgetRepository.getBudgetSetting().collect { setting ->
                 _uiState.update {
                     it.copy(monthlyBudget = setting?.monthlyBudget?.toLong()?.toString() ?: "")
                 }
@@ -119,7 +147,7 @@ class SettingsViewModel @Inject constructor(
 
         viewModelScope.launch {
             try {
-                budgetRepository.saveBudget(_uiState.value.activeProfileId, amount)
+                budgetRepository.saveBudget(amount)
                 _uiState.update { it.copy(savedSuccessfully = true, errorMessage = null) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(errorMessage = e.message) }

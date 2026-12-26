@@ -4,12 +4,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.trackit.app.data.local.PreferencesManager
 import com.trackit.app.data.local.entity.CategoryEntity
-import com.trackit.app.data.local.entity.ProfileEntity
 import com.trackit.app.data.local.entity.TransactionEntity
+import com.trackit.app.data.repository.AccountRepository
 import com.trackit.app.data.repository.BudgetRepository
 import com.trackit.app.data.repository.CategoryRepository
-import com.trackit.app.data.repository.ProfileRepository
 import com.trackit.app.data.repository.TransactionRepository
+import com.trackit.app.data.repository.TransferPresentationHelper
+import com.trackit.app.data.repository.TransferRepository
 import com.trackit.app.util.DateUtils
 import com.trackit.app.util.SyncManager
 import com.trackit.app.util.SyncPreferences
@@ -28,8 +29,6 @@ data class DashboardUiState(
     val budgetRemaining: Double = 0.0,
     val recentTransactions: List<TransactionWithCategory> = emptyList(),
     val isLoading: Boolean = true,
-    val activeProfile: ProfileEntity? = null,
-    val allProfiles: List<ProfileEntity> = emptyList(),
     val lastSyncTime: Long = System.currentTimeMillis(),
     val selectedMonthMillis: Long = System.currentTimeMillis(),
     val isExpenseOnlyMode: Boolean = false,
@@ -38,7 +37,10 @@ data class DashboardUiState(
 
 data class TransactionWithCategory(
     val transaction: TransactionEntity,
-    val category: CategoryEntity?
+    val category: CategoryEntity?,
+    val transferLabel: String? = null,
+    val transferFee: Double = 0.0,
+    val accountName: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -47,7 +49,8 @@ class DashboardViewModel @Inject constructor(
     private val transactionRepository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
     private val budgetRepository: BudgetRepository,
-    private val profileRepository: ProfileRepository,
+    private val accountRepository: AccountRepository,
+    private val transferRepository: TransferRepository,
     private val preferencesManager: PreferencesManager,
     private val syncPreferences: SyncPreferences,
     private val syncManager: SyncManager
@@ -83,49 +86,67 @@ class DashboardViewModel @Inject constructor(
 
     private fun loadDashboardData() {
         viewModelScope.launch {
-            combine(
-                preferencesManager.activeProfileId.distinctUntilChanged(),
-                _selectedMonth
-            ) { profileId, monthMillis -> Pair(profileId, monthMillis) }
-            .flatMapLatest { (profileId, monthMillis) ->
+            val analyticsFlags = combine(
+                preferencesManager.includeTransfersInAnalytics,
+                preferencesManager.includeAdjustmentsInAnalytics,
+                preferencesManager.includeDebtInAnalytics
+            ) { incTransfers, incAdjustments, incDebt ->
+                Triple(incTransfers, incAdjustments, incDebt)
+            }.distinctUntilChanged()
+
+            combine(_selectedMonth, analyticsFlags) { monthMillis, flags ->
+                Pair(monthMillis, flags)
+            }.flatMapLatest { (monthMillis, flags) ->
+                val (incTransfers, incAdjustments, incDebt) = flags
                 val cal = Calendar.getInstance().apply { timeInMillis = monthMillis }
                 val startOfMonth = DateUtils.getStartOfMonth(cal)
                 val endOfMonth = DateUtils.getEndOfMonth(cal)
 
                 val monthlyStream = combine(
-                    transactionRepository.getTotalSpentInMonth(startOfMonth, endOfMonth, profileId),
-                    transactionRepository.getTotalIncomeInMonth(startOfMonth, endOfMonth, profileId),
-                    budgetRepository.getBudgetSetting(profileId),
-                    transactionRepository.getTransactionsByMonth(startOfMonth, endOfMonth, profileId),
-                    categoryRepository.getAllCategories(profileId),
-                    profileRepository.getAllProfiles()
+                    transactionRepository.getTotalSpentInMonth(
+                        startOfMonth, endOfMonth, incTransfers, incAdjustments, incDebt
+                    ),
+                    transactionRepository.getTotalIncomeInMonth(
+                        startOfMonth, endOfMonth, incTransfers, incAdjustments, incDebt
+                    ),
+                    budgetRepository.getBudgetSetting(),
+                    transactionRepository.getTransactionsByMonth(startOfMonth, endOfMonth),
+                    categoryRepository.getAllCategories()
                 ) { params -> params }
 
-                val allTimeStream = combine(
-                    transactionRepository.getAllTimeIncome(profileId),
-                    transactionRepository.getAllTimeExpense(profileId),
+                val accountAndSyncStream = combine(
+                    accountRepository.getAllAccountsWithBalance(),
+                    transactionRepository.getAllTimeIncome(),
+                    transactionRepository.getAllTimeExpense(),
                     syncPreferences.lastSyncTime.distinctUntilChanged()
-                ) { income, expense, syncTime -> Triple(income, expense, syncTime) }
+                ) { accounts, income, expense, syncTime ->
+                    Pair(accounts, Triple(income, expense, syncTime))
+                }
 
-                combine(monthlyStream, allTimeStream) { params, allTimeData ->
-                    val totalSpent   = params[0] as Double
-                    val totalIncome  = params[1] as Double
+                combine(monthlyStream, accountAndSyncStream) { params, (accounts, allTimeData) ->
+                    val totalSpent = params[0] as Double
+                    val totalIncome = params[1] as Double
                     @Suppress("UNCHECKED_CAST")
                     val budgetSetting = params[2] as? com.trackit.app.data.local.entity.BudgetSettingEntity
                     @Suppress("UNCHECKED_CAST")
-                    val transactions = params[3] as List<TransactionEntity>
+                    val rawTransactions = params[3] as List<TransactionEntity>
                     @Suppress("UNCHECKED_CAST")
-                    val categories   = params[4] as List<CategoryEntity>
-                    @Suppress("UNCHECKED_CAST")
-                    val profiles     = params[5] as List<ProfileEntity>
+                    val categories = params[4] as List<CategoryEntity>
 
                     val categoryMap = categories.associateBy { it.id }
+                    val accountMap = accounts.associateBy { it.account.id }
                     val budget = budgetSetting?.monthlyBudget ?: 0.0
-                    val activeProfile = profiles.find { it.id == profileId }
-                    
-                    val allTimeBalance = allTimeData.first - allTimeData.second
+
+                    val allTimeBalance = if (accounts.isNotEmpty()) {
+                        TransferPresentationHelper.calculateTotalActiveBalance(accounts)
+                    } else {
+                        allTimeData.first - allTimeData.second
+                    }
                     val storedSyncTime = allTimeData.third
-                    val syncTime = if (storedSyncTime > 0) storedSyncTime else (transactions.maxOfOrNull { it.createdAt } ?: System.currentTimeMillis())
+                    val syncTime = if (storedSyncTime > 0) storedSyncTime else (rawTransactions.maxOfOrNull { it.createdAt } ?: System.currentTimeMillis())
+
+                    val pairMap = TransferPresentationHelper.mapTransferPairs(rawTransactions)
+                    val dedupedTransactions = TransferPresentationHelper.dedupeTransferPairs(rawTransactions)
 
                     DashboardUiState(
                         totalSpent = totalSpent,
@@ -133,24 +154,40 @@ class DashboardViewModel @Inject constructor(
                         allTimeBalance = allTimeBalance,
                         monthlyBudget = budget,
                         budgetRemaining = if (budget > 0) budget - totalSpent else 0.0,
-                        recentTransactions = transactions.map { tx ->
-                            TransactionWithCategory(
-                                transaction = tx,
-                                category = tx.categoryId?.let { categoryMap[it] }
-                            )
+                        recentTransactions = dedupedTransactions.map { tx ->
+                            val tId = tx.transferId
+                            if (!tId.isNullOrBlank()) {
+                                val pair = pairMap[tId]
+                                val fromName = pair?.outgoingLeg?.accountId?.let { accountMap[it]?.account?.name } ?: "Akun"
+                                val toName = pair?.incomingLeg?.accountId?.let { accountMap[it]?.account?.name } ?: "Akun"
+                                val fee = if (pair?.outgoingLeg != null && pair.incomingLeg != null) {
+                                    TransferPresentationHelper.calculateTransferFee(
+                                        pair.outgoingLeg.amount,
+                                        pair.incomingLeg.amount
+                                    )
+                                } else 0.0
+                                TransactionWithCategory(
+                                    transaction = tx,
+                                    category = null,
+                                    transferLabel = "$fromName → $toName",
+                                    transferFee = fee,
+                                    accountName = fromName
+                                )
+                            } else {
+                                TransactionWithCategory(
+                                    transaction = tx,
+                                    category = tx.categoryId?.let { categoryMap[it] },
+                                    accountName = tx.accountId?.let { accountMap[it]?.account?.name }
+                                )
+                            }
                         },
                         isLoading = false,
-                        activeProfile = activeProfile,
-                        allProfiles = profiles,
                         lastSyncTime = syncTime,
                         selectedMonthMillis = _selectedMonth.value,
                         isExpenseOnlyMode = _uiState.value.isExpenseOnlyMode
                     )
                 }
             }.collect { state ->
-                // Preserve isSyncing and isExpenseOnlyMode from current state,
-                // since they are updated by separate coroutines and must not be
-                // overwritten when loadDashboardData emits a new Room snapshot.
                 _uiState.value = state.copy(
                     isSyncing = _uiState.value.isSyncing,
                     isExpenseOnlyMode = _uiState.value.isExpenseOnlyMode
@@ -180,13 +217,13 @@ class DashboardViewModel @Inject constructor(
 
     fun deleteTransaction(transactionId: String) {
         viewModelScope.launch {
-            transactionRepository.deleteById(transactionId)
-        }
-    }
-
-    fun switchProfile(profileId: Long) {
-        viewModelScope.launch {
-            preferencesManager.setActiveProfileId(profileId)
+            val tx = transactionRepository.getById(transactionId)
+            val transferId = tx?.transferId
+            if (!transferId.isNullOrBlank()) {
+                transferRepository.deleteTransfer(transferId)
+            } else {
+                transactionRepository.deleteById(transactionId)
+            }
         }
     }
 }

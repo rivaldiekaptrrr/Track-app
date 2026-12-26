@@ -4,11 +4,15 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.trackit.app.data.local.PreferencesManager
+import com.trackit.app.data.local.entity.AccountEntity
+import com.trackit.app.data.local.entity.AccountKind
 import com.trackit.app.data.local.entity.CategoryEntity
 import com.trackit.app.data.local.entity.TransactionEntity
+import com.trackit.app.data.repository.AccountRepository
 import com.trackit.app.data.repository.CategoryBudgetRepository
 import com.trackit.app.data.repository.CategoryRepository
 import com.trackit.app.data.repository.TransactionRepository
+import com.trackit.app.data.repository.TransferRepository
 import com.trackit.app.util.CategoryBudgetNotifier
 import com.trackit.app.util.DateUtils
 import com.trackit.app.util.NumberUtils
@@ -35,9 +39,17 @@ data class TransactionFormState(
     val savedSuccessfully: Boolean = false,
     val errorMessage: String? = null,
     val unrecognizedVoiceText: String? = null,
-    val activeProfileId: Long = 1L,
     val pendingBatchTransactions: List<com.trackit.app.util.VoiceParseResult> = emptyList(),
-    val savedBatchSize: Int = 0
+    val savedBatchSize: Int = 0,
+    val accounts: List<AccountEntity> = emptyList(),
+    val selectedAccountId: String? = null,
+    val fromAccountId: String? = null,
+    val toAccountId: String? = null,
+    val transferFee: String = "",
+    val editingTransferId: String? = null,
+    val originalTransferDiff: Double = 0.0,
+    val originalTransaction: TransactionEntity? = null,
+    val isAdjustment: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -45,27 +57,61 @@ data class TransactionFormState(
 class TransactionViewModel @Inject constructor(
     private val transactionRepository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
+    private val accountRepository: AccountRepository,
+    private val transferRepository: TransferRepository,
     private val categoryBudgetNotifier: CategoryBudgetNotifier,
     private val preferencesManager: PreferencesManager,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
     private val transactionId: String? = savedStateHandle.get<String>("transactionId")?.takeIf { it != "null" && it.isNotBlank() }
+    private val startTransferArg: Boolean = savedStateHandle.get<Boolean>("startTransfer") ?: false
+    private val fromAccountIdArg: String? = savedStateHandle.get<String>("fromAccountId")?.takeIf { it.isNotBlank() }
+    private val toAccountIdArg: String? = savedStateHandle.get<String>("toAccountId")?.takeIf { it.isNotBlank() }
+    private val prefillAmountArg: Long = savedStateHandle.get<Long>("prefillAmount") ?: 0L
 
     private val _formState = MutableStateFlow(TransactionFormState())
     val formState: StateFlow<TransactionFormState> = _formState.asStateFlow()
 
     init {
-        loadActiveProfileAndCategories()
+        if (transactionId == null && startTransferArg) {
+            _formState.update {
+                it.copy(
+                    type = "TRANSFER",
+                    fromAccountId = fromAccountIdArg,
+                    toAccountId = toAccountIdArg,
+                    amount = if (prefillAmountArg > 0L) prefillAmountArg.toString() else ""
+                )
+            }
+        }
+        loadCategories()
+        loadAccounts()
         transactionId?.let { loadTransaction(it) }
     }
 
-    private fun loadActiveProfileAndCategories() {
+    private fun loadAccounts() {
         viewModelScope.launch {
-            preferencesManager.activeProfileId.flatMapLatest { profileId ->
-                _formState.update { it.copy(activeProfileId = profileId) }
-                categoryRepository.getAllCategories(profileId)
-            }.collect { categories ->
+            accountRepository.ensureDefaultAccount()
+            accountRepository.getAllAccounts().collect { accounts ->
+                _formState.update { state ->
+                    val defaultRegular = accounts.firstOrNull { it.kind == AccountKind.REGULAR }?.id
+                    val resolvedFrom = state.fromAccountId ?: defaultRegular
+                    val fallbackTo = accounts.firstOrNull { it.kind == AccountKind.REGULAR && it.id != resolvedFrom }?.id
+                        ?: accounts.firstOrNull { it.id != resolvedFrom }?.id
+                    state.copy(
+                        accounts = accounts,
+                        selectedAccountId = state.selectedAccountId ?: defaultRegular,
+                        fromAccountId = resolvedFrom,
+                        toAccountId = state.toAccountId ?: fallbackTo
+                    )
+                }
+            }
+        }
+    }
+
+    private fun loadCategories() {
+        viewModelScope.launch {
+            categoryRepository.getAllCategories().collect { categories ->
                 _formState.update { it.copy(categories = categories) }
             }
         }
@@ -75,18 +121,46 @@ class TransactionViewModel @Inject constructor(
         viewModelScope.launch {
             val transaction = transactionRepository.getById(id)
             transaction?.let { tx ->
+                val tId = tx.transferId
+                if (!tId.isNullOrBlank()) {
+                    val bundle = transferRepository.getTransferBundle(tId)
+                    if (bundle != null) {
+                        val rawDiff = bundle.outgoingLeg.amount - bundle.incomingLeg.amount
+                        val fee = rawDiff.coerceAtLeast(0.0)
+                        _formState.update {
+                            it.copy(
+                                id = tx.id,
+                                editingTransferId = tId,
+                                originalTransferDiff = rawDiff,
+                                originalTransaction = tx,
+                                type = "TRANSFER",
+                                fromAccountId = bundle.transfer.fromAccountId,
+                                toAccountId = bundle.transfer.toAccountId,
+                                amount = bundle.incomingLeg.amount.toLong().toString(),
+                                transferFee = if (fee > 0.0) fee.toLong().toString() else "",
+                                description = bundle.transfer.note,
+                                date = bundle.transfer.date,
+                                isEditing = true
+                            )
+                        }
+                        return@launch
+                    }
+                }
                 _formState.update {
                     it.copy(
                         id = tx.id,
+                        originalTransaction = tx,
                         amount = tx.amount.toLong().toString(),
                         description = tx.description,
                         selectedCategoryId = tx.categoryId,
+                        selectedAccountId = tx.accountId ?: it.selectedAccountId,
                         date = tx.date,
                         isRecurring = tx.isRecurring,
                         recurringType = tx.recurringType,
                         parentRecurringId = tx.parentRecurringId,
                         wasOriginallyRecurring = tx.isRecurring,
                         type = tx.type,
+                        isAdjustment = tx.isAdjustment,
                         isEditing = true
                     )
                 }
@@ -193,7 +267,8 @@ class TransactionViewModel @Inject constructor(
                 val left = values.removeLast()
                 values.add(applyOp(ops.removeLast(), left, right))
             }
-            values.firstOrNull()
+            val finalResult = values.firstOrNull()
+            if (finalResult != null && finalResult.isFinite()) finalResult else null
         } catch (e: Exception) {
             null
         }
@@ -203,7 +278,7 @@ class TransactionViewModel @Inject constructor(
         '+' -> left + right
         '-' -> left - right
         '*' -> left * right
-        '/' -> if (right != 0.0) left / right else left
+        '/' -> if (right != 0.0) left / right else Double.NaN
         else -> left
     }
 
@@ -226,6 +301,28 @@ class TransactionViewModel @Inject constructor(
             if (state.type == type) state
             else state.copy(type = type, selectedCategoryId = null)
         }
+    }
+
+    fun updateSelectedAccount(accountId: String) {
+        _formState.update { it.copy(selectedAccountId = accountId) }
+    }
+
+    fun updateFromAccount(accountId: String) {
+        _formState.update { it.copy(fromAccountId = accountId) }
+    }
+
+    fun updateToAccount(accountId: String) {
+        _formState.update { it.copy(toAccountId = accountId) }
+    }
+
+    fun swapTransferAccounts() {
+        _formState.update { state ->
+            state.copy(fromAccountId = state.toAccountId, toAccountId = state.fromAccountId)
+        }
+    }
+
+    fun updateTransferFee(fee: String) {
+        _formState.update { it.copy(transferFee = fee.filter { c -> c.isDigit() }) }
     }
 
     fun updateDate(dateMillis: Long) {
@@ -290,6 +387,8 @@ class TransactionViewModel @Inject constructor(
         viewModelScope.launch {
             _formState.update { it.copy(isSaving = true) }
             try {
+                val defaultAccountId = _formState.value.selectedAccountId
+                    ?: accountRepository.ensureDefaultAccount().id
                 selectedTransactions.forEach { result ->
                     val matchedCategoryId = result.categoryName?.let { name ->
                         _formState.value.categories.find { it.name.equals(name, ignoreCase = true) }?.id
@@ -301,15 +400,14 @@ class TransactionViewModel @Inject constructor(
                         categoryId = matchedCategoryId,
                         date = result.dateMillis ?: DateUtils.todayMillis(),
                         type = result.type,
-                        profileId = _formState.value.activeProfileId
+                        accountId = defaultAccountId
                     )
                     transactionRepository.insert(transaction)
 
                     // Cek budget kategori setelah berhasil simpan pengeluaran batch
                     if (transaction.type == "EXPENSE" && transaction.categoryId != null) {
                         categoryBudgetNotifier.checkAfterTransaction(
-                            categoryId = transaction.categoryId,
-                            profileId = transaction.profileId
+                            categoryId = transaction.categoryId
                         )
                     }
                 }
@@ -345,7 +443,67 @@ class TransactionViewModel @Inject constructor(
             return
         }
 
-        if (state.selectedCategoryId == null) {
+        // Branch: TRANSFER (double-entry legs)
+        if (state.type == "TRANSFER") {
+            val fromId = state.fromAccountId
+            val toId = state.toAccountId
+            if (fromId.isNullOrBlank() || toId.isNullOrBlank()) {
+                _formState.update { it.copy(errorMessage = "Pilih akun asal dan tujuan") }
+                return
+            }
+            if (fromId == toId) {
+                _formState.update { it.copy(errorMessage = "Akun asal dan tujuan tidak boleh sama") }
+                return
+            }
+            val fee = state.transferFee.toDoubleOrNull() ?: 0.0
+            val fromAmount = if (state.editingTransferId != null && state.transferFee.isBlank() && state.originalTransferDiff < 0.0) {
+                (amount + state.originalTransferDiff).coerceAtLeast(0.01)
+            } else {
+                amount + fee
+            }
+            val toAmount = amount
+
+            viewModelScope.launch {
+                _formState.update { it.copy(isSaving = true, errorMessage = null) }
+                try {
+                    val editingTransfer = state.editingTransferId
+                    when {
+                        editingTransfer != null -> transferRepository.updateTransfer(
+                            transferId = editingTransfer,
+                            fromAccountId = fromId,
+                            toAccountId = toId,
+                            fromAmount = fromAmount,
+                            toAmount = toAmount,
+                            date = state.date,
+                            note = state.description
+                        )
+                        state.isEditing && state.id != null -> transferRepository.replaceTransactionWithTransfer(
+                            transactionId = state.id,
+                            fromAccountId = fromId,
+                            toAccountId = toId,
+                            fromAmount = fromAmount,
+                            toAmount = toAmount,
+                            date = state.date,
+                            note = state.description
+                        )
+                        else -> transferRepository.createTransfer(
+                            fromAccountId = fromId,
+                            toAccountId = toId,
+                            fromAmount = fromAmount,
+                            toAmount = toAmount,
+                            date = state.date,
+                            note = state.description
+                        )
+                    }
+                    _formState.update { it.copy(isSaving = false, savedSuccessfully = true, savedBatchSize = 0) }
+                } catch (e: Exception) {
+                    _formState.update { it.copy(isSaving = false, errorMessage = e.message) }
+                }
+            }
+            return
+        }
+
+        if (state.selectedCategoryId == null && !state.isAdjustment) {
             _formState.update { it.copy(errorMessage = "Pilih kategori") }
             return
         }
@@ -354,20 +512,43 @@ class TransactionViewModel @Inject constructor(
             _formState.update { it.copy(isSaving = true, errorMessage = null) }
 
             try {
-                val transaction = TransactionEntity(
-                    id = state.id ?: java.util.UUID.randomUUID().toString(),
-                    amount = amount,
-                    description = state.description,
-                    categoryId = state.selectedCategoryId,
-                    date = state.date,
-                    isRecurring = state.isRecurring,
-                    recurringType = state.recurringType,
-                    parentRecurringId = state.parentRecurringId,
-                    type = state.type,
-                    profileId = state.activeProfileId
-                )
+                val accountId = state.selectedAccountId
+                    ?: accountRepository.ensureDefaultAccount().id
 
-                if (state.isEditing) {
+                val originalTx = state.originalTransaction
+                val transaction = if (originalTx != null && state.isEditing) {
+                    originalTx.copy(
+                        amount = amount,
+                        description = state.description,
+                        categoryId = state.selectedCategoryId,
+                        date = state.date,
+                        isRecurring = state.isRecurring,
+                        recurringType = state.recurringType,
+                        parentRecurringId = state.parentRecurringId,
+                        type = state.type,
+                        accountId = accountId,
+                        isAdjustment = state.isAdjustment
+                    )
+                } else {
+                    TransactionEntity(
+                        id = state.id ?: java.util.UUID.randomUUID().toString(),
+                        amount = amount,
+                        description = state.description,
+                        categoryId = state.selectedCategoryId,
+                        date = state.date,
+                        isRecurring = state.isRecurring,
+                        recurringType = state.recurringType,
+                        parentRecurringId = state.parentRecurringId,
+                        type = state.type,
+                        accountId = accountId,
+                        isAdjustment = state.isAdjustment
+                    )
+                }
+
+                val editingTransfer = state.editingTransferId
+                if (editingTransfer != null) {
+                    transferRepository.replaceTransferWithTransaction(editingTransfer, transaction)
+                } else if (state.isEditing) {
                     if (!state.isRecurring) {
                         // User turned OFF recurring toggle: disable future auto-generation across the chain
                         transactionRepository.disableRecurringChain(transaction.id, state.parentRecurringId)
@@ -406,8 +587,7 @@ class TransactionViewModel @Inject constructor(
                 // Cek budget kategori setelah berhasil simpan pengeluaran
                 if (state.type == "EXPENSE" && state.selectedCategoryId != null) {
                     categoryBudgetNotifier.checkAfterTransaction(
-                        categoryId = state.selectedCategoryId,
-                        profileId = state.activeProfileId
+                        categoryId = state.selectedCategoryId
                     )
                 }
 
