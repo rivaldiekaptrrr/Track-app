@@ -38,10 +38,16 @@
 
         <activity
             android:name=".ui.voice.TransparentVoiceActivity"
-            android:exported="false"
+            android:exported="true"
             android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
             android:taskAffinity=""
-            android:theme="@style/Theme.Transparent" />
+            android:theme="@style/Theme.Transparent">
+            <intent-filter>
+                <action android:name="com.trackit.app.ACTION_SHORTCUT_VOICE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <!-- Quick Settings Tile for Voice Recording -->
         <service
@@ -83,6 +89,7 @@
             android:label="TrackIt Mic">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

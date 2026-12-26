@@ -41,7 +41,6 @@ import com.trackit.app.util.PdfExporter
 import com.trackit.app.util.CsvExporter
 import com.trackit.app.worker.BudgetCheckWorker
 import com.trackit.app.worker.RecurringTransactionWorker
-import com.trackit.app.data.repository.ProfileRepository
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -61,8 +60,8 @@ class MainActivity : FragmentActivity() {
 
     @Inject lateinit var transactionRepository: TransactionRepository
     @Inject lateinit var categoryRepository: CategoryRepository
+    @Inject lateinit var accountRepository: com.trackit.app.data.repository.AccountRepository
     @Inject lateinit var database: com.trackit.app.data.local.TrackItDatabase
-    @Inject lateinit var profileRepository: ProfileRepository
     @Inject lateinit var preferencesManager: com.trackit.app.data.local.PreferencesManager
     @Inject lateinit var syncManager: com.trackit.app.util.SyncManager
     @Inject lateinit var authRepository: AuthRepository
@@ -101,10 +100,6 @@ class MainActivity : FragmentActivity() {
             fadeOut.start()
         }
         super.onCreate(savedInstanceState)
-        
-        if (intent.getBooleanExtra("START_VOICE_IMMEDIATELY", false)) {
-            isAuthenticated = true
-        }
 
         // FR 3.2 - Privacy Screen: Hide content in Recent Apps
         if (ENABLE_ANTI_SCREENSHOT) {
@@ -354,7 +349,15 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun seedCategories() {
-        // No hardcoded default profile - profiles start at 0 until created by user
+        lifecycleScope.launch {
+            if (categoryRepository.getCount() == 0) {
+                categoryRepository.insertAll(com.trackit.app.data.local.TrackItDatabase.getDefaultCategories())
+            }
+            // Only seed local default account when offline; online accounts come from sync (M-9)
+            if (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser == null) {
+                accountRepository.ensureDefaultAccount(syncToCloud = false)
+            }
+        }
     }
 
     private fun scheduleWorkers() {
@@ -391,6 +394,21 @@ class MainActivity : FragmentActivity() {
         )
     }
 
+    private suspend fun getExportableTransactions(startDate: Long, endDate: Long): List<com.trackit.app.data.local.entity.TransactionEntity> {
+        val incTransfers = preferencesManager.includeTransfersInAnalytics.first()
+        val incAdjustments = preferencesManager.includeAdjustmentsInAnalytics.first()
+        val all = transactionRepository.getTransactionsByDateRange(startDate, endDate)
+        val filtered = all.filter { tx ->
+            (incAdjustments || !tx.isAdjustment) &&
+                (incTransfers || tx.transferId.isNullOrBlank())
+        }
+        return if (incTransfers) {
+            com.trackit.app.data.repository.TransferPresentationHelper.dedupeTransferPairs(filtered)
+        } else {
+            filtered
+        }
+    }
+
     private fun exportPdf(
         title: String = "Laporan Keuangan",
         startDate: Long = DateUtils.getStartOfMonth(),
@@ -398,11 +416,9 @@ class MainActivity : FragmentActivity() {
         typeFilter: String = "ALL"
     ) {
         lifecycleScope.launch {
-            val activeProfileId = preferencesManager.activeProfileId.first()
             val isExpenseOnly = preferencesManager.isExpenseOnlyMode.first()
-            val transactions = transactionRepository
-                .getTransactionsByDateRange(startDate, endDate, activeProfileId)
-            val categories = categoryRepository.getAllCategories(activeProfileId).first()
+            val transactions = getExportableTransactions(startDate, endDate)
+            val categories = categoryRepository.getAllCategories().first()
             val categoryMap = categories.associateBy { it.id }
 
             PdfExporter.exportReport(
@@ -425,11 +441,9 @@ class MainActivity : FragmentActivity() {
         typeFilter: String = "ALL"
     ) {
         lifecycleScope.launch {
-            val activeProfileId = preferencesManager.activeProfileId.first()
             val isExpenseOnly = preferencesManager.isExpenseOnlyMode.first()
-            val transactions = transactionRepository
-                .getTransactionsByDateRange(startDate, endDate, activeProfileId)
-            val categories = categoryRepository.getAllCategories(activeProfileId).first()
+            val transactions = getExportableTransactions(startDate, endDate)
+            val categories = categoryRepository.getAllCategories().first()
             val categoryMap = categories.associateBy { it.id }
 
             CsvExporter.exportReport(

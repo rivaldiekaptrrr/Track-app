@@ -55,12 +55,12 @@ class TransparentVoiceActivity : ComponentActivity() {
 
     @Inject lateinit var transactionRepository: TransactionRepository
     @Inject lateinit var categoryRepository: CategoryRepository
+    @Inject lateinit var accountRepository: com.trackit.app.data.repository.AccountRepository
+    @Inject lateinit var categoryBudgetNotifier: com.trackit.app.util.CategoryBudgetNotifier
     @Inject lateinit var preferencesManager: PreferencesManager
-    @Inject lateinit var profileRepository: com.trackit.app.data.repository.ProfileRepository
     
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
-    private var profileId: Long = 1L
     
     private val showCategorySelector = mutableStateOf(false)
     private val pendingParseResult = mutableStateOf<VoiceParseResult?>(null)
@@ -144,7 +144,18 @@ class TransparentVoiceActivity : ComponentActivity() {
                 }
             }
         }
-        
+        launchSpeechRecognizerIfAllowed()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (!showCategorySelector.value) {
+            launchSpeechRecognizerIfAllowed()
+        }
+    }
+
+    private fun launchSpeechRecognizerIfAllowed() {
         lifecycleScope.launch {
             val accessLevel = preferencesManager.accessLevel.first()
             val isExpenseAllowed = accessLevel in listOf(
@@ -165,15 +176,13 @@ class TransparentVoiceActivity : ComponentActivity() {
                 return@launch
             }
 
-            profileId = preferencesManager.activeProfileId.first()
-            
             // Langsung jalankan pop up voice recognizer
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
                 putExtra(RecognizerIntent.EXTRA_PROMPT, "Ucapkan catatan pengeluaran, contoh: 'Beli kopi 20 ribu'")
             }
-            
+
             runOnUiThread {
                 try {
                     speechRecognizerLauncher.launch(intent)
@@ -187,7 +196,8 @@ class TransparentVoiceActivity : ComponentActivity() {
 
     private fun processVoiceInput(spokenText: String) {
         lifecycleScope.launch {
-            val categories = categoryRepository.getAllCategories(profileId).first()
+            val categories = categoryRepository.getAllCategories().first()
+            val defaultAccountId = accountRepository.ensureDefaultAccount().id
             val batchResults = VoiceParser.parseBatch(spokenText, categories)
             
             if (batchResults.size > 1) {
@@ -206,10 +216,13 @@ class TransparentVoiceActivity : ComponentActivity() {
                             description = result.description,
                             categoryId = matchedCategory.id,
                             date = result.dateMillis ?: DateUtils.todayMillis(),
-                            profileId = profileId,
-                            type = result.type
+                            type = result.type,
+                            accountId = defaultAccountId
                         )
                         transactionRepository.insert(entity)
+                        if (entity.type == "EXPENSE") {
+                            categoryBudgetNotifier.checkAfterTransaction(matchedCategory.id)
+                        }
                     } else {
                         unrecognized.add(result)
                     }
@@ -308,16 +321,20 @@ class TransparentVoiceActivity : ComponentActivity() {
 
     private fun saveTransaction(parseResult: VoiceParseResult, category: CategoryEntity, isFallback: Boolean = false) {
         lifecycleScope.launch {
+            val defaultAccountId = accountRepository.ensureDefaultAccount().id
             val entity = TransactionEntity(
                 amount = parseResult.amount!!.toDouble(),
                 description = parseResult.description,
                 categoryId = category.id,
                 date = parseResult.dateMillis ?: DateUtils.todayMillis(),
-                profileId = profileId,
-                type = parseResult.type
+                type = parseResult.type,
+                accountId = defaultAccountId
             )
-            
+
             transactionRepository.insert(entity)
+            if (entity.type == "EXPENSE") {
+                categoryBudgetNotifier.checkAfterTransaction(category.id)
+            }
             
             // IF it's part of a batch, don't speak individual save, just move to next!
             if (pendingBatchQueue.value.isNotEmpty()) {
@@ -370,7 +387,7 @@ class TransparentVoiceActivity : ComponentActivity() {
     private fun handleTimeoutOrDismiss(parseResult: VoiceParseResult) {
         showCategorySelector.value = false
         lifecycleScope.launch {
-            val categories = categoryRepository.getAllCategories(profileId).first()
+            val categories = categoryRepository.getAllCategories().first()
             val fallbackCategory = categories.find { it.name.equals("Lainnya", ignoreCase = true) } 
                 ?: categories.firstOrNull { it.type == parseResult.type }
                 

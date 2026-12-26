@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.trackit.app.data.local.PreferencesManager
 import com.trackit.app.data.local.entity.CategoryEntity
 import com.trackit.app.data.local.entity.TransactionEntity
+import com.trackit.app.data.repository.AccountRepository
 import com.trackit.app.data.repository.CategoryRepository
 import com.trackit.app.data.repository.TransactionRepository
 import com.trackit.app.nfc.categorization.NfcKeywordMatcher
@@ -54,6 +55,7 @@ class NfcViewModel @Inject constructor(
     private val nfcReaderManager: NfcReaderManager,
     private val nfcLocationRepository: NfcLocationRepository,
     private val categoryRepository: CategoryRepository,
+    private val accountRepository: AccountRepository,
     private val transactionRepository: TransactionRepository,
     private val categoryBudgetNotifier: CategoryBudgetNotifier,
     private val preferencesManager: PreferencesManager
@@ -69,11 +71,9 @@ class NfcViewModel @Inject constructor(
     val recordSuccessMessage: StateFlow<String?> = _recordSuccessMessage.asStateFlow()
 
     init {
-        // Observe categories for current active profile
+        // Observe categories
         viewModelScope.launch {
-            preferencesManager.activeProfileId.flatMapLatest { profileId ->
-                categoryRepository.getAllCategories(profileId)
-            }.collect { list ->
+            categoryRepository.getAllCategories().collect { list ->
                 _categories.value = list
             }
         }
@@ -171,7 +171,6 @@ class NfcViewModel @Inject constructor(
             }
 
             try {
-                val profileId = preferencesManager.activeProfileId.first()
                 val card = currentState.card
                 val locationId = txState.transaction.locationId
 
@@ -195,7 +194,8 @@ class NfcViewModel @Inject constructor(
 
                 val finalDescription = "$locDisplay [Tap ${card.cardType.displayName}]"
 
-                // 4. Insert transaction entity
+                // 4. Insert transaction entity linked to default account (H-4)
+                val defaultAccountId = accountRepository.ensureDefaultAccount().id
                 val transactionEntity = TransactionEntity(
                     id = UUID.randomUUID().toString(),
                     amount = txState.transaction.amount.toDouble(),
@@ -203,12 +203,12 @@ class NfcViewModel @Inject constructor(
                     categoryId = category.id,
                     date = txState.transaction.timestamp,
                     type = "EXPENSE",
-                    profileId = profileId
+                    accountId = defaultAccountId
                 )
                 transactionRepository.insert(transactionEntity)
 
                 // 5. Trigger budget notification check
-                categoryBudgetNotifier.checkAfterTransaction(category.id, profileId)
+                categoryBudgetNotifier.checkAfterTransaction(category.id)
 
                 _recordSuccessMessage.value = "Transaksi berhasil dicatat ke kategori ${category.name}"
 
