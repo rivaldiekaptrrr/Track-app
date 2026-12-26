@@ -65,16 +65,15 @@ class DailyReminderWorkerTest {
 
         // THEN: short-circuit — no DB access
         assertEquals(ListenableWorker.Result.success(), result)
-        coVerify(exactly = 0) { transactionRepository.countExpensesForDaySync(any(), any(), any()) }
+        coVerify(exactly = 0) { transactionRepository.countExpensesForDaySync(any(), any()) }
     }
 
     @Test
     fun `returns SUCCESS when no expenses exist for today`() = runTest {
         // GIVEN: feature enabled, no expenses today
         coEvery { preferencesManager.isDailyReminderEnabled } returns flowOf(true)
-        coEvery { preferencesManager.activeProfileId } returns flowOf(1L)
         coEvery {
-            transactionRepository.countExpensesForDaySync(any(), any(), eq(1L))
+            transactionRepository.countExpensesForDaySync(any(), any())
         } returns 0
 
         val worker = buildWorker()
@@ -88,9 +87,8 @@ class DailyReminderWorkerTest {
     fun `returns SUCCESS when expenses already exist for today — no notification needed`() = runTest {
         // GIVEN: feature enabled, user already logged expenses
         coEvery { preferencesManager.isDailyReminderEnabled } returns flowOf(true)
-        coEvery { preferencesManager.activeProfileId } returns flowOf(1L)
         coEvery {
-            transactionRepository.countExpensesForDaySync(any(), any(), eq(1L))
+            transactionRepository.countExpensesForDaySync(any(), any())
         } returns 3
 
         val worker = buildWorker()
@@ -103,9 +101,8 @@ class DailyReminderWorkerTest {
     fun `returns RETRY on unexpected exception from repository`() = runTest {
         // GIVEN: repository throws
         coEvery { preferencesManager.isDailyReminderEnabled } returns flowOf(true)
-        coEvery { preferencesManager.activeProfileId } returns flowOf(1L)
         coEvery {
-            transactionRepository.countExpensesForDaySync(any(), any(), any())
+            transactionRepository.countExpensesForDaySync(any(), any())
         } throws RuntimeException("DB error")
 
         val worker = buildWorker()
